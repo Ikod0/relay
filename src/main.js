@@ -1,3 +1,4 @@
+import {inspectWeights,weightFiles} from '../public/vendor/model-store.js';
 import {LANGS,language,Segmenter,resample,concat,prosody,chooseReference,translationRoute} from './core.js';
 import {InferenceClient,PocketClient} from './workers.js';
 
@@ -66,8 +67,6 @@ function restorePreferences(){
     if(prefs.modelHost)$('model-host').value=prefs.modelHost;
   }catch{}
 }
-const storeUrl=new URL('./vendor/model-store.js',document.baseURI).href;
-const getStore=()=>import(/* @vite-ignore */ storeUrl);
 let checkId=0,storageWarning=false;
 const storageLine=document.createElement('div');
 storageLine.className='helper';
@@ -82,7 +81,6 @@ async function updateBudget(){
   const size=((a+m+v)/1000).toFixed(2)+' GB';
   $('download-budget').textContent='Selected weights ≈ '+size+' · Checking this device…';
   try{
-    const {inspectWeights,weightFiles}=await getStore();
     if(id!==checkId)return;
     const {saved,total}=await inspectWeights(weightFiles(c,legs,language(c.target).pocket));
     if(id!==checkId)return;

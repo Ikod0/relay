@@ -1,15 +1,15 @@
+import {modelStore,ASR_CACHE} from '../public/vendor/model-store.js';
 import {env,pipeline} from '@huggingface/transformers';
 import {translationRoute,language} from './core.js';
 env.allowLocalModels=false;env.useBrowserCache=false;
 // No SharedArrayBuffer on default GitHub Pages: use a single WASM thread.
 if(env.backends?.onnx?.wasm){
   env.backends.onnx.wasm.numThreads=self.crossOriginIsolated?Math.min(navigator.hardwareConcurrency||2,4):1;
-  env.backends.onnx.wasm.wasmPaths=new URL('../runtime/asr/',self.location.href).href;
+  const runtime=new URL('../runtime/asr/ort-wasm-simd-threaded.jsep',self.location.href).href;
+  env.backends.onnx.wasm.wasmPaths={mjs:runtime+'.mjs?v=3.8.1',wasm:runtime+'.wasm?v=3.8.1'};
 }
 let asr=null, translators=new Map(), options=null, actualBackend='wasm';
 async function setup(config){
-  const moduleUrl=new URL('../vendor/model-store.js',self.location.href).href;
-  const {modelStore,ASR_CACHE}=await import(/* @vite-ignore */ moduleUrl);
   env.useCustomCache=true;
   let stageName='';
   env.customCache=modelStore(ASR_CACHE,(action,url,detail)=>{
