@@ -12,12 +12,17 @@ async function setup(config){
   const {modelStore,ASR_CACHE}=await import(/* @vite-ignore */ moduleUrl);
   env.useCustomCache=true;
   let stageName='';
-  env.customCache=modelStore(ASR_CACHE,(action,url)=>{
-    postMessage({type:'progress',action,stage:stageName,file:url.split('/').pop()});
+  env.customCache=modelStore(ASR_CACHE,(action,url,detail)=>{
+    postMessage({type:'progress',action,detail,stage:stageName,file:url.split('/').pop()});
   });
   if(config.modelHost){env.remoteHost=config.modelHost.replace(/\/?$/,'/');env.remotePathTemplate='{model}/';}
-  actualBackend=config.backend==='auto'?(self.navigator.gpu?'webgpu':'wasm'):config.backend;
-  if(actualBackend==='webgpu'&&!await navigator.gpu?.requestAdapter())throw new Error('No WebGPU adapter found. Select WASM and retry.');
+  actualBackend=config.backend;
+  if(actualBackend!=='wasm'){
+    let adapter;
+    try{adapter=await navigator.gpu?.requestAdapter()}catch{}
+    if(!adapter&&actualBackend==='webgpu')throw new Error('No WebGPU adapter found. Select WASM and retry.');
+    actualBackend=adapter?'webgpu':'wasm';
+  }
   const load=async(task,id,dtype,stage)=>{
     stageName=stage;
     postMessage({type:'progress',stage,action:'init'});

@@ -93,16 +93,19 @@ async function updateBudget(){
     if(!ready&&!loading)ui.prepare.textContent=complete?'Load from device':saved?'Resume setup':'Load models';
     if(!storageWarning&&!loading){
       const persistent=await navigator.storage?.persisted?.();
-      if(id===checkId&&!storageWarning&&!loading)storageLine.textContent=persistent?'Persistent storage enabled.':'Your browser may remove saved files if space runs low.';
+      const estimate=await navigator.storage?.estimate?.().catch(()=>null);
+      const free=estimate?.quota!=null?Math.max(0,estimate.quota-estimate.usage):null;
+      const space=free==null?'':' Site storage available ≈ '+(free/1e9).toFixed(2)+' GB.';
+      if(id===checkId&&!storageWarning&&!loading)storageLine.textContent=(persistent?'Persistent storage enabled.':'Your browser may remove saved files if space runs low.')+space;
     }
   }catch{
     if(id===checkId)$('download-budget').textContent='Selected weights ≈ '+size+' · Storage check unavailable.';
   }
 }
-function storageProgress({stage='Pocket TTS',action,file}){
+function storageProgress({stage='Pocket TTS',action,file,detail}){
   if(action==='warning'){
     storageWarning=true;
-    storageLine.textContent='Some files could not be saved. Check free space and site storage permissions before reopening Relay.';
+    storageLine.textContent='Could not save '+file+'. Check site storage and free space. '+(detail||'');
     return;
   }
   const label={init:'Preparing',download:'Downloading',local:'Reading from device',saving:'Saving to device'}[action]||'Preparing';
