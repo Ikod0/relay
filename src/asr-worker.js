@@ -12,9 +12,9 @@ let asr=null, translators=new Map(), options=null, actualBackend='wasm';
 async function setup(config){
   env.useCustomCache=true;
   let stageName='';
-  env.customCache=modelStore(ASR_CACHE,(action,url,detail)=>{
-    postMessage({type:'progress',action,detail,stage:stageName,file:url.split('/').pop()});
-  });
+  env.customCache=modelStore(ASR_CACHE,(action,url,detail,blob)=>{
+    postMessage({type:'progress',action,detail,blob,url,stage:stageName,file:url.split('/').pop()});
+  },config.session);
   if(config.modelHost){env.remoteHost=config.modelHost.replace(/\/?$/,'/');env.remotePathTemplate='{model}/';}
   actualBackend=config.backend;
   if(actualBackend!=='wasm'){

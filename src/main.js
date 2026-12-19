@@ -1,4 +1,5 @@
-import {inspectWeights,weightFiles} from '../public/vendor/model-store.js';
+import {packWeights,unpackWeights} from './weight-pack.js';
+import {inspectWeights,weightFiles,modelStore} from '../public/vendor/model-store.js';
 import {LANGS,language,Segmenter,resample,concat,prosody,chooseReference,translationRoute} from './core.js';
 import {InferenceClient,PocketClient} from './workers.js';
 
@@ -15,7 +16,7 @@ function clearError(){ui.alert.hidden=true}
 function setProgress(text,p){ui.progressBox.hidden=false;ui.progressText.textContent=text;ui.progressNum.textContent=Number.isFinite(p)?Math.round(p)+'%':'';if(Number.isFinite(p))ui.progress.value=p;else ui.progress.removeAttribute('value')}
 function hideProgress(){ui.progressBox.hidden=true}
 function lockControls(lock){
-  for(const id of ['asr-dtype','mt-model','mt-dtype','voice-mode','consent','expression','backend','model-host','swap','prepare','test-translation','test-text'])$(id).disabled=lock;
+  for(const id of ['asr-dtype','mt-model','mt-dtype','voice-mode','consent','expression','backend','model-host','swap','prepare','open-pack','save-pack','test-translation','test-text'])$(id).disabled=lock;
   ui.source.setAttribute('aria-disabled',String(lock));ui.target.setAttribute('aria-disabled',String(lock));ui.source.style.pointerEvents=lock?'none':'';ui.target.style.pointerEvents=lock?'none':'';
 }
 function settings(){return {source,target,asrDtype:$('asr-dtype').value,mtDtype:$('mt-dtype').value,mtModel:$('mt-model').value,voiceMode:ui.voice.value,expression:Number(ui.expr.value),backend:$('backend').value,modelHost:$('model-host').value.trim()}}
@@ -73,6 +74,49 @@ storageLine.className='helper';
 storageLine.id='storage-state';
 storageLine.setAttribute('role','status');
 $('download-budget').after(storageLine);
+const session=new Map();
+const fileTools=document.createElement('div');
+fileTools.innerHTML=`
+  <div class="test-actions">
+    <button class="text-btn" id="open-pack">Open model pack</button>
+    <button class="text-btn" id="save-pack" hidden>Save model pack</button>
+    <input id="pack-file" type="file" hidden>
+  </div>
+  <div class="helper" role="status" id="pack-note">Open only .relay files you saved yourself. Packs contain weights only.</div>`;
+storageLine.after(fileTools);
+const currentWeights=()=>weightFiles(settings(),translationRoute($('mt-model').value,source,target),language(target).pocket);
+const activeFiles=()=>new Map(currentWeights().filter(([,url])=>session.has(url)).map(([,url])=>[url,session.get(url)]));
+$('open-pack').onclick=()=>$('pack-file').click();
+$('pack-file').onchange=async e=>{
+  const file=e.target.files[0];e.target.value='';
+  if(!file)return;
+  try{
+    const weights=await unpackWeights(file);
+    if(loading||recording||draining)return;
+    const matches=currentWeights().filter(([,url])=>weights.has(url));
+    if(!matches.length)throw Error('This pack does not match your selected models.');
+    for(const [,url] of matches)session.set(url,weights.get(url));
+    $('pack-note').textContent=matches.length+' weights opened. Keep this file for future visits.';
+    storageWarning=false;clearError();updateBudget();
+  }catch(err){$('pack-note').textContent=err.message}
+};
+$('save-pack').onclick=async()=>{
+  try{
+    const weights=new Map();
+    const pair=source+'-'+target;
+    for(const [name,url] of currentWeights()){
+      const address=new URL(url);
+      if(address.username||address.password||address.search||address.hash)throw Error('Use a public model URL to export weights.');
+      const blob=session.get(url)||await (await modelStore(name).match(url))?.blob();
+      if(!blob?.size)throw Error('Load all selected weights before saving.');
+      weights.set(url,blob);
+    }
+    const pack=packWeights(weights),link=document.createElement('a');
+    link.href=URL.createObjectURL(pack);link.download='relay-'+pair+'.relay';
+    link.click();setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+    $('pack-note').textContent='Next visit, open the .relay file before loading models. Small configuration files may still download.';
+  }catch(err){$('pack-note').textContent=err.message}
+};
 async function updateBudget(){
   const id=++checkId,c=settings(),legs=translationRoute(c.mtModel,source,target);
   const a=c.asrDtype==='q8'?249:486,
@@ -82,13 +126,17 @@ async function updateBudget(){
   $('download-budget').textContent='Selected weights ≈ '+size+' · Checking this device…';
   try{
     if(id!==checkId)return;
-    const {saved,total}=await inspectWeights(weightFiles(c,legs,language(c.target).pocket));
+    const weights=weightFiles(c,legs,language(c.target).pocket),total=weights.length;
+    const {saved}=await inspectWeights(weights.filter(([,url])=>!session.has(url)));
     if(id!==checkId)return;
-    const complete=saved===total;
-    $('download-budget').textContent=complete
+    const temporary=activeFiles().size,complete=saved+temporary===total;
+    $('save-pack').hidden=!complete;
+    $('download-budget').textContent=temporary
+      ? saved+' saved in browser · '+temporary+' open for this visit · '+total+' required (≈ '+size+')'
+      : complete
       ? 'All '+total+' weight files saved on this device · ≈ '+size
       : saved+' of '+total+' weight files saved · ≈ '+size+' total. Only missing files download.';
-    if(!ready&&!loading)ui.prepare.textContent=complete?'Load from device':saved?'Resume setup':'Load models';
+    if(!ready&&!loading)ui.prepare.textContent=complete?'Load from device':(saved+temporary)?'Resume setup':'Load models';
     if(!storageWarning&&!loading){
       const persistent=await navigator.storage?.persisted?.();
       const estimate=await navigator.storage?.estimate?.().catch(()=>null);
@@ -100,10 +148,11 @@ async function updateBudget(){
     if(id===checkId)$('download-budget').textContent='Selected weights ≈ '+size+' · Storage check unavailable.';
   }
 }
-function storageProgress({stage='Pocket TTS',action,file,detail}){
+function storageProgress({stage='Pocket TTS',action,file,detail,url,blob}){
   if(action==='warning'){
     storageWarning=true;
-    storageLine.textContent='Could not save '+file+'. Check site storage and free space. '+(detail||'');
+    if(blob&&url)session.set(url,blob);
+    storageLine.textContent=(detail?.includes('QuotaExceededError')?'Browser storage limit reached.':'Browser could not save all files.')+' Use Save model pack once loading finishes, then open it next visit.';
     return;
   }
   const label={init:'Preparing',download:'Downloading',local:'Reading from device',saving:'Saving to device'}[action]||'Preparing';
@@ -114,7 +163,7 @@ function updateVoice(){
   const p=ui.voice.value==='pocket';ui.consentRow.hidden=!p;ui.exprRow.hidden=!p;
   $('voice-note').textContent=p?'Pocket TTS · zero-shot, INT8':ui.voice.value==='system'?'Local device voice · no cloning':'No audio output';
 }
-function invalidateIfChanged(){savePreferences();if(!loading&&!recording&&!draining&&ready&&selectedSig!==signature(settings())){disposeModels();setStatus('Models need to reload')}}
+function invalidateIfChanged(){savePreferences();for(const key of session.keys())if(!currentWeights().some(([,url])=>url===key))session.delete(key);if(!loading&&!recording&&!draining&&ready&&selectedSig!==signature(settings())){disposeModels();setStatus('Models need to reload')}}
 function disposeModels(){ready=false;selectedSig='';inference?.close();pocket?.close();inference=null;pocket=null;$('prepare').textContent='Load models'}
 function updateClock(){let t=recording?Math.floor((performance.now()-captureStarted)/1000):0;ui.clock.textContent=String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0')}
 function append(el,text){if(!text)return;if(el.classList.contains('empty')){el.textContent='';el.classList.remove('empty')}el.textContent+=(el.textContent?'\n':'')+text;el.scrollTop=el.scrollHeight}
@@ -130,12 +179,12 @@ async function loadModels(){
   try{
     if(config.modelHost){const u=new URL(config.modelHost);if(u.protocol!=='https:'&&u.hostname!=='localhost')throw Error('Use an HTTPS model mirror.')}
     inference=new InferenceClient(storageProgress);
-    const result=await inference.call('load',{config});
+    const result=await inference.call('load',{config:{...config,session:activeFiles()}});
     $('gpu-note').textContent='ASR + translation: '+result.backend.toUpperCase();
     if(config.voiceMode==='pocket'){
       setProgress('Loading Pocket TTS ('+language(config.target).name+')…');
       pocket=new PocketClient(s=>{if(loading)setProgress('Pocket TTS · '+s);else if(s.startsWith('Preparing'))setStatus(s,'busy')},storageProgress);
-      await pocket.load(language(config.target).pocket,config.modelHost);
+      await pocket.load(language(config.target).pocket,config.modelHost,activeFiles());
     }
     selectedSig=sig;ready=true;setStatus('Models ready');$('prepare').textContent='Models loaded';hideProgress();return true;
   }catch(e){disposeModels();showError((e.message||String(e))+'\nTry INT8, WASM or MarianMT on lower-memory devices.');hideProgress();return false}

@@ -7,7 +7,7 @@ export class InferenceClient {
   close(){this.worker.terminate();for(const p of this.pending.values())p.reject(new Error('Stopped'));this.pending.clear()}
 }
 export class PocketClient {
-  constructor(onStatus,onStorage){this.worker=new Worker(new URL('vendor/inference-worker.js',new URL(import.meta.env.BASE_URL,location.href)),{type:'module'});this.pending=null;this.sampleRate=24000;this.onStatus=onStatus;
+  constructor(onStatus,onStorage){this.worker=new Worker(new URL('vendor/inference-worker.js?v=3',new URL(import.meta.env.BASE_URL,location.href)),{type:'module'});this.pending=null;this.sampleRate=24000;this.onStatus=onStatus;
     this.worker.onmessage=({data:m})=>{
       if(m.type==='storage'){onStorage(m);return}
       if(m.type==='status'){onStatus(m.status);return}
@@ -19,7 +19,7 @@ export class PocketClient {
   }
   finish(error,value){const p=this.pending;this.pending=null;if(p)error?p.reject(error):p.resolve(value)}
   call(type,data,expected,chunk){if(this.pending)return Promise.reject(new Error('Pocket TTS is busy'));return new Promise((resolve,reject)=>{this.pending={expected,resolve,reject,chunk};this.worker.postMessage({type,data})})}
-  load(language,modelHost){return this.call('load',{language,modelRoot:modelHost?modelHost.replace(/\/?$/,'/')+'KevinAHM/pocket-tts-onnx/onnx/':null},'bundle_loaded')}
+  load(language,modelHost,session){return this.call('load',{language,session,modelRoot:modelHost?modelHost.replace(/\/?$/,'/')+'KevinAHM/pocket-tts-onnx/onnx/':null},'bundle_loaded')}
   encode(audio){return this.call('encode_voice',{audio},'voice_encoded')}
   generate(text,chunk){return this.call('generate',{text,voice:'custom'},'stream_ended',chunk)}
   close(){this.worker.terminate();this.finish(new Error('Stopped'))}
