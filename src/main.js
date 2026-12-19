@@ -323,10 +323,12 @@ async function loadModels(){
   try{return await prepareModels(config)}
   catch(e){
     const message=e.message||String(e);
-    const hint=/fetch|download|network|HTTP/i.test(message)
+    const hint=/permission denied|notallowederror|access denied/i.test(message)
+      ?'Model setup was blocked before microphone access. Check site storage and open Settings → Model files on this device.'
+      :/fetch|download|network|HTTP/i.test(message)
       ?'Check your connection and retry. Open Settings → Model files on this device to see what’s missing. Saved weights will be reused.'
       :'If WebGPU fails, try WASM with INT8.';
-    showError(message+'\n'+hint);return false;
+    showError('Model setup failed. '+message+'\n'+hint);return false;
   }
   finally{loading=false;hideProgress();$('settings-open').disabled=false;ui.mic.disabled=false;lockControls(false);startIcon();updateBudget()}
 }
@@ -335,24 +337,56 @@ async function ensureAudio(){
   if(ctx.state==='suspended')await ctx.resume();
   if(ctx.state!=='running')throw Error('Audio playback could not start. Tap again.');
 }
+async function microphoneBlocked(){
+  // Some browsers do not support microphone permission queries.
+  try{return (await navigator.permissions.query({name:'microphone'})).state==='denied'}
+  catch{return false}
+}
+function microphoneError(e){
+  if(['NotAllowedError','SecurityError','PermissionDeniedError'].includes(e.name)||/permission denied/i.test(e.message)){
+    return 'Microphone access is blocked. '+(ready?'Models are ready. ':'')+
+      'Allow the microphone for '+location.hostname+' in your browser’s site settings. Check your phone’s microphone permission for the browser, then tap the mic again.';
+  }
+  if(e.name==='NotFoundError')return 'No microphone found. Connect a microphone and tap the mic again.';
+  if(e.name==='NotReadableError')return 'The microphone is unavailable. Close other apps using it and tap the mic again.';
+  return 'Could not open the microphone. '+(e.message||String(e));
+}
 async function start(){
-  if(recording||loading||draining||cleaning)return;
+  if(recording||loading||draining||cleaning||ui.mic.disabled)return;
   clearError();
   const myEpoch=++epoch;
+  ui.mic.disabled=true;lockControls(true);
+  let step='playback';
   try{
-    if(!navigator.mediaDevices?.getUserMedia)throw Error('Microphone access requires HTTPS or localhost.');
+    if(!navigator.mediaDevices?.getUserMedia){
+      showError('Microphone access is unavailable. Open Relay directly in your browser over HTTPS.');return;
+    }
     await ensureAudio();
+    if(!ready&&await microphoneBlocked()){
+      if(epoch===myEpoch)showError(microphoneError({name:'NotAllowedError'}));
+      return;
+    }
+    if(epoch!==myEpoch)return;
     if(!await loadModels())return;
     if(epoch!==myEpoch)return;
     sessionConfig=settings();lockControls(true);ui.mic.disabled=true;
-    stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:false},video:false});
-    if(epoch!==myEpoch){stream.getTracks().forEach(t=>t.stop());return}
+    step='microphone';
+    const input=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:false},video:false});
+    if(epoch!==myEpoch){input.getTracks().forEach(t=>t.stop());return}
+    stream=input;
+    step='capture';
     await ctx.audioWorklet.addModule(new URL('capture.worklet.js',new URL(import.meta.env.BASE_URL,location.href)));
+    if(epoch!==myEpoch)return;
     rate=ctx.sampleRate;segmenter=new Segmenter(rate);referenceParts=[];referenceSeconds=0;referenceReady=sessionConfig.voiceMode!=='pocket';referenceEncoded=false;lastRef=0;jobQueue=[];synthQueue=[];inferBusy=false;synthBusy=false;playCursor=ctx.currentTime;
     mediaSource=ctx.createMediaStreamSource(stream);worklet=new AudioWorkletNode(ctx,'capture',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
     worklet.port.onmessage=e=>{if(!recording||epoch!==myEpoch)return;lastFrame=e.data;lastFrameTime=performance.now();const seg=segmenter.push(lastFrame,lastFrameTime);if(seg)enqueue(seg)};
     mediaSource.connect(worklet);worklet.connect(ctx.destination);recording=true;setStatus(referenceReady?'Listening…':'Listening · calibrating voice','active');startIcon();
-  }catch(e){stopCapture();disposeModels();showError(e.message||String(e))}
+  }catch(e){
+    if(epoch!==myEpoch)return;
+    stopCapture();
+    showError(step==='microphone'?microphoneError(e):
+      (step==='playback'?'Audio playback failed. ':'Microphone capture failed. ')+(e.message||String(e)));
+  }
   finally{ui.mic.disabled=false;if(!recording&&!draining)lockControls(false)}
 }
 function enqueue(seg){

@@ -66,6 +66,11 @@ function browserChecks(){
     check(el('progress-text').textContent.includes('Reading from device'),'progress message');
     check(el('progress-num').textContent==='8%'&&el('progress').value===8,'file progress');
     check(el('progress-num').getBoundingClientRect().top>el('progress').getBoundingClientRect().bottom,'percentage below bar');
+    const positions=()=>['progress','progress-num'].map(id=>el(id).getBoundingClientRect().top);
+    el('progress-text').textContent='Loading';
+    const single=positions();
+    el('progress-text').innerHTML='Downloading · MarianMT<br>decoder';
+    check(positions().every((top,i)=>top===single[i]),'stable loading bar and percentage');
     check(height('audio-stage')===before&&fits(),'loading space');
     parent.document.body.dataset.check='passed';
   }catch(e){parent.document.body.dataset.check=e.message}
@@ -75,7 +80,7 @@ function startupChecks(){
   localStorage.setItem('relay.preferences.v1',JSON.stringify({mtModel:'nllb',asrModel:'small'}));
   Object.defineProperty(window,'indexedDB',{value:null});
   Object.defineProperty(navigator,'storage',{value:null});
-  caches.open=async()=>({match:async url=>mode==='partial'&&url.includes('encoder_model')?undefined:new Response('saved')});
+  caches.open=async()=>({match:async url=>['partial','blocked'].includes(mode)&&url.includes('encoder_model')?undefined:new Response('saved')});
   window.Worker=class {
     constructor(){workers.push(this)}
     postMessage(data){this.request=data}
@@ -83,14 +88,28 @@ function startupChecks(){
   };
   window.AudioContext=class {state='running'};
   let requests=0;
-  Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia(){requests++;return new Promise(()=>{})}}});
+  Object.defineProperty(navigator,'permissions',{value:{query:async()=>{
+    if(mode==='denied')throw new TypeError('Unsupported permission');
+    return {state:mode==='blocked'?'denied':'prompt'};
+  }}});
+  Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia(){
+    requests++;
+    if(mode==='denied')return Promise.reject(new DOMException('Permission denied','NotAllowedError'));
+    return new Promise(()=>{});
+  }}});
+  async function settle(){for(let i=0;i<12;i++)await Promise.resolve()}
   const el=id=>document.getElementById(id);
   const check=(ok,name)=>{if(!ok)throw Error(name)};
   addEventListener('DOMContentLoaded',async()=>{
     try{
       check(el('mt-model').value==='nllb'&&el('asr-model').value==='small','saved model preference');
       check(!requests&&!el('mic').disabled&&!el('swap').disabled,'idle controls');
-      if(mode==='partial'){
+      if(mode==='blocked'){
+        el('mic').click();
+        await settle();
+        check(!requests&&!workers.length&&!el('mic').disabled&&!el('prepare').disabled,'blocked before download');
+        check(el('alert').textContent.includes('Microphone access is blocked'),'blocked guidance');
+      }else if(mode==='partial'){
         check(!workers.length&&el('download-budget').textContent.includes('7 of 9'),'partial cache');
       }else{
         check(workers.length===1&&workers[0].request.type==='load','warm start');
@@ -99,14 +118,21 @@ function startupChecks(){
           check(workers[0].closed,'cancel outdated preparation');
         }else{
           el('mic').click();
-          await Promise.resolve();
+          await settle();
           check(workers.length===1&&el('mic').disabled,'reuse pending preparation');
           workers[0].onmessage({data:{id:1,type:'result',result:{backend:'wasm'}}});
           await Promise.resolve();
           check(workers.length===2&&!requests,'wait for voice');
           workers[1].onmessage({data:{type:'bundle_loaded',sampleRate:24000}});
-          await Promise.resolve();await Promise.resolve();await Promise.resolve();await Promise.resolve();
+          await settle();
           check(requests===1,'mic requested once');
+          if(mode==='denied'){
+            check(!el('alert').hidden&&el('alert').textContent.includes('Models are ready'),'permission after loading');
+            check(!el('mic').disabled&&!el('swap').disabled,'retry enabled');
+            el('mic').click();
+            await settle();
+            check(requests===2&&workers.length===2&&!workers.some(w=>w.closed),'retry keeps both models');
+          }
         }
       }
       parent.document.body.dataset.check='passed';
@@ -134,7 +160,7 @@ test('compact phone and desktop layouts and cached startup in Chrome', {skip:chr
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>server.close());
-  for(const [w,h,mode=''] of [[360,740],[1280,900],[360,740,'partial'],[360,740,'switch'],[360,740,'join']]){
+  for(const [w,h,mode=''] of [[360,740],[1280,900],[360,740,'partial'],[360,740,'switch'],[360,740,'join'],[360,740,'blocked'],[360,740,'denied']]){
     const dir=await mkdtemp(join(tmpdir(),'relay-qa-'));
     try{
       const {stdout}=await promisify(execFile)(chrome,[
