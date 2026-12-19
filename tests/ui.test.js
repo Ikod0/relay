@@ -33,6 +33,7 @@ function browserChecks(){
     check(innerWidth===Number(location.search.slice(1)),'viewport');
     check(fits(),'horizontal overflow');
     check(el('source-fr').ariaSelected==='true','initial language');
+    check(el('mt-model').value==='marian','smaller default model');
     check(height('source-picker')<3*height('source-fr'),'wheel height');
     check(height('source-en')<height('source-fr'),'wheel perspective');
     check(!el('settings-dialog').open&&!document.querySelector('input[type=checkbox]'),'hidden settings');
@@ -59,33 +60,77 @@ function browserChecks(){
     parent.document.body.dataset.check='passed';
   }catch(e){parent.document.body.dataset.check=e.message}
 }
-test('compact phone and desktop layouts in Chrome', {skip:chrome?false:'Chrome unavailable'},async t=>{
+function startupChecks(){
+  const mode=location.search.slice(1),workers=[];
+  localStorage.setItem('relay.preferences.v1',JSON.stringify({mtModel:'nllb'}));
+  Object.defineProperty(window,'indexedDB',{value:null});
+  Object.defineProperty(navigator,'storage',{value:null});
+  caches.open=async()=>({match:async url=>mode==='partial'&&url.includes('encoder_model')?undefined:new Response('saved')});
+  window.Worker=class {
+    constructor(){workers.push(this)}
+    postMessage(data){this.request=data}
+    terminate(){this.closed=true}
+  };
+  window.AudioContext=class {state='running'};
+  let requests=0;
+  Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia(){requests++;return new Promise(()=>{})}}});
+  const el=id=>document.getElementById(id);
+  const check=(ok,name)=>{if(!ok)throw Error(name)};
+  addEventListener('DOMContentLoaded',async()=>{
+    try{
+      check(el('mt-model').value==='nllb','saved model preference');
+      check(!requests&&!el('mic').disabled&&!el('swap').disabled,'idle controls');
+      if(mode==='partial'){
+        check(!workers.length&&el('download-budget').textContent.includes('7 of 9'),'partial cache');
+      }else{
+        check(workers.length===1&&workers[0].request.type==='load','warm start');
+        if(mode==='switch'){
+          el('swap').click();
+          check(workers[0].closed,'cancel outdated preparation');
+        }else{
+          el('mic').click();
+          await Promise.resolve();
+          check(workers.length===1&&el('mic').disabled,'reuse pending preparation');
+          workers[0].onmessage({data:{id:1,type:'result',result:{backend:'wasm'}}});
+          await Promise.resolve();
+          check(workers.length===2&&!requests,'wait for voice');
+          workers[1].onmessage({data:{type:'bundle_loaded',sampleRate:24000}});
+          await Promise.resolve();await Promise.resolve();await Promise.resolve();await Promise.resolve();
+          check(requests===1,'mic requested once');
+        }
+      }
+      parent.document.body.dataset.check='passed';
+    }catch(e){parent.document.body.dataset.check=e.message}
+  });
+}
+test('compact phone and desktop layouts and cached startup in Chrome', {skip:chrome?false:'Chrome unavailable'},async t=>{
   const {build}=await import('vite');
   const bundles=await build({logLevel:'error',build:{write:false}});
   const assets=new Map([bundles].flat().flatMap(b=>b.output.map(a=>[a.fileName,a.code??a.source])));
   const page=assets.get('index.html').replace('</body>','<script>addEventListener("DOMContentLoaded",'+browserChecks.toString()+')</script></body>');
+  const startup=assets.get('index.html').replace('</body>','<script>('+startupChecks.toString()+')()</script></body>');
   const server=createServer((req,res)=>{
     const path=new URL(req.url,'http://localhost').pathname.slice(1);
     if(!path){
       const size=new URL(req.url,'http://localhost').searchParams;
       const w=Number(size.get('w')),h=Number(size.get('h'));
       res.setHeader('content-type','text/html');
-      return res.end('<!doctype html><body><iframe width="'+w+'" height="'+h+'" src="/app?'+w+'"></iframe></body>');
+      return res.end('<!doctype html><body><iframe width="'+w+'" height="'+h+'" src="/app?'+(size.get('mode')||w)+'"></iframe></body>');
     }
-    if(path==='app'){res.setHeader('content-type','text/html');return res.end(page)}
+    if(path==='app'){res.setHeader('content-type','text/html');return res.end(/^\/app\?\d/.test(req.url)?page:startup)}
     if(!assets.has(path)){res.writeHead(404);return res.end()}
     res.setHeader('content-type',path.endsWith('.css')?'text/css':'text/javascript');
     res.end(assets.get(path));
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>server.close());
-  for(const [w,h] of [[360,740],[1280,900]]){
+  for(const [w,h,mode=''] of [[360,740],[1280,900],[360,740,'partial'],[360,740,'switch'],[360,740,'join']]){
     const dir=await mkdtemp(join(tmpdir(),'relay-qa-'));
     try{
       const {stdout}=await promisify(execFile)(chrome,[
         '--headless','--disable-gpu','--no-sandbox','--disable-dev-shm-usage','--no-first-run',
         '--user-data-dir='+dir,'--window-size=1440,1000','--dump-dom',
-        'http://127.0.0.1:'+server.address().port+'/?w='+w+'&h='+h
+        'http://127.0.0.1:'+server.address().port+'/?w='+w+'&h='+h+'&mode='+mode
       ],{timeout:25000});
       assert.equal(stdout.match(/data-check="([^"]+)"/)?.[1],'passed','Viewport '+w+' '+(stdout.match(/<body[^>]*>/)?.[0]||'missing page'));
     }finally{await rm(dir,{recursive:true,force:true,maxRetries:3})}

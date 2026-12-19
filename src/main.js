@@ -67,8 +67,8 @@ function setLang(id,value){
   moveSource(source);moveTarget(target);
   updateLabels();invalidateIfChanged();
 }
-function updateLabels(){
-  updateBudget();
+function updateLabels(warm=false){
+  updateBudget(warm);
   $('source-flag').innerHTML=flag(source);$('target-flag').innerHTML=flag(target);$('source-title').textContent=language(source).name;$('target-title').textContent=language(target).name;
   $('mt-note').textContent=$('mt-model').value==='marian'?(translationRoute('marian',source,target).length===2?'Via English · two models':'Direct · pair-specific'):'Direct · all languages';
 }
@@ -145,7 +145,7 @@ $('save-pack').onclick=async()=>{
     $('pack-note').textContent='Next visit, open the .relay file before loading models. Small configuration files may still download.';
   }catch(err){$('pack-note').textContent=err.message}
 };
-async function updateBudget(){
+async function updateBudget(warm=false){
   const id=++checkId,c=settings(),legs=translationRoute(c.mtModel,source,target);
   const a=c.asrDtype==='q8'?249:486,
   m=c.mtModel==='nllb'?(c.mtDtype==='q8'?895:1760):legs.length*(c.mtDtype==='q8'?110:220),
@@ -165,6 +165,10 @@ async function updateBudget(){
       ? 'All '+total+' weight files saved on this device · ≈ '+size
       : saved+' of '+total+' weight files saved · ≈ '+size+' total. Only missing files download.';
     if(!ready&&!loading)ui.prepare.textContent=complete?'Load from device':(saved+temporary)?'Resume setup':'Load models';
+    if(warm&&complete&&!document.hidden&&!ready&&!loading&&!recording&&!draining&&signature(c)===signature(settings())){
+      // Only a full inventory qualifies. Leave controls available until a user joins.
+      prepareModels(c).catch(()=>{}); // An explicit load retries and reports errors.
+    }
     if(!storageWarning&&!loading){
       const persistent=await navigator.storage?.persisted?.();
       const estimate=await navigator.storage?.estimate?.().catch(()=>null);
@@ -183,6 +187,7 @@ function storageProgress({stage='Pocket TTS',action,file,detail,url,blob}){
     storageLine.textContent=(detail?.includes('QuotaExceededError')?'Browser storage limit reached.':'Browser could not save all files.')+' Use Save model pack once loading finishes, then open it next visit.';
     return;
   }
+  if(!loading)return;
   const label={init:'Preparing',download:'Downloading',local:'Reading from device',saving:'Saving to device'}[action]||'Preparing';
 
   const name=stage.startsWith('opus-mt-')?'MarianMT':stage.startsWith('nllb-')?'NLLB':stage;
@@ -193,33 +198,56 @@ function updateVoice(){
   const p=ui.voice.value==='pocket';ui.exprRow.hidden=!p;
   $('voice-note').textContent=p?'Pocket TTS · zero-shot, INT8':ui.voice.value==='system'?'Local device voice · no cloning':'No audio output';
 }
-function invalidateIfChanged(){savePreferences();for(const key of session.keys())if(!currentWeights().some(([,url])=>url===key))session.delete(key);if(!loading&&!recording&&!draining&&ready&&selectedSig!==signature(settings())){disposeModels();setStatus('Models need to reload')}}
-function disposeModels(){ready=false;selectedSig='';inference?.close();pocket?.close();inference=null;pocket=null;$('prepare').textContent='Load models'}
+let preparation=null;
+function invalidateIfChanged(){
+  savePreferences();
+  for(const key of session.keys())if(!currentWeights().some(([,url])=>url===key))session.delete(key);
+  if(!loading&&!recording&&!draining&&preparation&&selectedSig!==signature(settings())){
+    disposeModels();setStatus('Models need to reload');
+  }
+}
+function disposeModels(){preparation=null;ready=false;selectedSig='';inference?.close();pocket?.close();inference=null;pocket=null;$('prepare').textContent='Load models'}
 function append(el,text){if(!text)return;$('clear').disabled=false;if(el.classList.contains('empty')){el.textContent='';el.classList.remove('empty')}el.textContent+=(el.textContent?'\n':'')+text;el.scrollTop=el.scrollHeight}
 function clearText(){$('clear').disabled=true;ui.original.textContent='Your speech will appear here.';ui.translated.textContent='Your translation will appear here.';ui.original.classList.add('empty');ui.translated.classList.add('empty')}
+function prepareModels(config){
+  const sig=signature(config);
+  if(preparation&&selectedSig===sig)return preparation;
+  disposeModels();
+  selectedSig=sig;
+  ui.prepare.textContent='Preparing…';
+  const task=(async()=>{
+    if(config.modelHost){const u=new URL(config.modelHost);if(u.protocol!=='https:'&&u.hostname!=='localhost')throw Error('Use an HTTPS model mirror.')}
+    inference=new InferenceClient(storageProgress);
+    const result=await inference.call('load',{config:{...config,session:activeFiles()}});
+    if(preparation!==task)return false;
+    $('gpu-note').textContent='ASR + translation: '+result.backend.toUpperCase();
+    if(config.voiceMode==='pocket'){
+      if(loading)setProgress('Loading Pocket TTS ('+language(config.target).name+')…');
+      pocket=new PocketClient(s=>{if(loading)setProgress('Pocket TTS · '+s);else if(s.startsWith('Preparing'))setStatus(s,'busy')},storageProgress);
+      await pocket.load(language(config.target).pocket,config.modelHost,activeFiles());
+      if(preparation!==task)return false;
+    }
+    ready=true;setStatus('Models ready');ui.prepare.textContent='Models loaded';return true;
+  })().catch(e=>{
+    if(preparation!==task)return false;
+    disposeModels();throw e;
+  });
+  preparation=task;
+  return task;
+}
 async function loadModels(){
-  const config=settings(),sig=signature(config);
-  if(ready&&selectedSig===sig)return true;
+  const config=settings();
+  if(ready&&selectedSig===signature(config))return true;
   if(loading)return false;
   if(ui.dialog.open)ui.dialog.close();
   $('settings-open').disabled=true;
   savePreferences();storageWarning=false;storageLine.textContent='';
-  // Ask for eviction protection on an explicit load only. A refusal still allows best-effort storage.
   try{navigator.storage?.persist?.().catch(()=>{})}catch{}
-  disposeModels();clearError();loading=true;lockControls(true);ui.mic.disabled=true;setStatus('Preparing local models','busy');setProgress('Checking saved files…');startIcon();
-  try{
-    if(config.modelHost){const u=new URL(config.modelHost);if(u.protocol!=='https:'&&u.hostname!=='localhost')throw Error('Use an HTTPS model mirror.')}
-    inference=new InferenceClient(storageProgress);
-    const result=await inference.call('load',{config:{...config,session:activeFiles()}});
-    $('gpu-note').textContent='ASR + translation: '+result.backend.toUpperCase();
-    if(config.voiceMode==='pocket'){
-      setProgress('Loading Pocket TTS ('+language(config.target).name+')…');
-      pocket=new PocketClient(s=>{if(loading)setProgress('Pocket TTS · '+s);else if(s.startsWith('Preparing'))setStatus(s,'busy')},storageProgress);
-      await pocket.load(language(config.target).pocket,config.modelHost,activeFiles());
-    }
-    selectedSig=sig;ready=true;setStatus('Models ready');$('prepare').textContent='Models loaded';hideProgress();return true;
-  }catch(e){disposeModels();showError((e.message||String(e))+'\nTry INT8, WASM or MarianMT on lower-memory devices.');hideProgress();return false}
-  finally{loading=false;$('settings-open').disabled=false;ui.mic.disabled=false;lockControls(false);startIcon();updateBudget()}
+  clearError();loading=true;lockControls(true);ui.mic.disabled=true;setStatus('Preparing local models');
+  setProgress(preparation?'Preparing saved models…':'Checking saved files…');startIcon();
+  try{return await prepareModels(config)}
+  catch(e){showError((e.message||String(e))+'\nTry INT8, WASM or MarianMT on lower-memory devices.');return false}
+  finally{loading=false;hideProgress();$('settings-open').disabled=false;ui.mic.disabled=false;lockControls(false);startIcon();updateBudget()}
 }
 async function ensureAudio(){
   if(!ctx||ctx.state==='closed')ctx=new (window.AudioContext||window.webkitAudioContext)();
@@ -380,7 +408,7 @@ function renderWave(){
 }
 restorePreferences();
 moveSource(source,true);moveTarget(target,true);
-updateLabels();updateVoice();clearText();requestWave();
+updateLabels(true);updateVoice();clearText();requestWave();
 new ResizeObserver(requestWave).observe(ui.wave);
 document.addEventListener('visibilitychange',requestWave);
 ui.swap.onclick=()=>setLang('source',target);
@@ -410,6 +438,6 @@ $('export').onclick=()=>{
 };
 (async()=>{try{const adapter=await navigator.gpu?.requestAdapter();$('gpu-note').textContent=adapter?'WebGPU available · Pocket TTS uses WASM':'WASM available · WebGPU unavailable'}catch{$('gpu-note').textContent='WASM available'}})();
 if('speechSynthesis' in window)speechSynthesis.getVoices();
-window.addEventListener('pagehide',()=>{stopCapture(false);disposeModels()});
-window.addEventListener('pageshow',e=>{if(e.persisted){updateBudget();requestWave()}});
+window.addEventListener('pagehide',()=>{++checkId;stopCapture(false);disposeModels()});
+window.addEventListener('pageshow',e=>{if(e.persisted){updateBudget(true);requestWave()}});
 if('serviceWorker' in navigator&&import.meta.env.PROD)navigator.serviceWorker.register('./sw.js').catch(()=>{});
