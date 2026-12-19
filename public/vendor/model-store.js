@@ -7,7 +7,7 @@ export const VOICE_FILES = ['mimi_encoder','text_conditioner','flow_lm_main','fl
 
 export function weightFiles(config, legs, voice) {
   const files = [];
-  const mirror = config.modelHost?.replace(/\/?$/, '/');
+  const mirror = config.modelHost && config.modelHost.replace(/\/?$/, '/');
   function add(id, dtype) {
     const base = mirror ? mirror + id + '/' : 'https://huggingface.co/' + id + '/resolve/main/';
     for (const stem of ['encoder_model','decoder_model_merged']) {
