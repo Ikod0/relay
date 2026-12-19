@@ -539,8 +539,8 @@ async function loadOrt() {
     precomputeFlowBuffers();
 }
 
-const voiceStore = modelStore(VOICE_CACHE, (action,url) => {
-    postMessage({type:'storage', action, file:url.split('/').pop()});
+const voiceStore = modelStore(VOICE_CACHE, (action,url,detail) => {
+    postMessage({type:'storage', action, detail, file:url.split('/').pop()});
 });
 const cachedFetch = url => voiceStore.fetchFile(url);
 async function createCachedSession(url, options) {

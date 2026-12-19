@@ -33,8 +33,29 @@ async function privateFile(url, create) {
   return dir.getFileHandle(key, {create});
 }
 
+// A Blob record keeps large payloads outside the IndexedDB structured-clone
+// message. A completed transaction is the only success signal for writes.
+async function databaseFile(url, blob) {
+  const db = await new Promise((resolve,reject)=>{
+    const request = indexedDB.open('relay-models-v1',1);
+    request.onupgradeneeded = () => request.result.createObjectStore('files');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => resolve(request.result);
+  });
+  try {
+    return await new Promise((resolve,reject)=>{
+      const tx = db.transaction('files',blob ? 'readwrite' : 'readonly');
+      const files = tx.objectStore('files');
+      const request = blob ? files.put(blob,url) : files.get(url);
+      tx.oncomplete = () => resolve(request.result);
+      tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
+    });
+  } finally { db.close(); }
+}
+
 export function modelStore(name, notify = () => {}) {
-  const storage = (async () => { try { return await caches.open(name); } catch { return null; } })();
+  let openError;
+  const storage = (async () => { try { return await caches.open(name); } catch (e) { openError=e.name;return null; } })();
   async function lookup(url) {
     try {
       const hit = await (await storage)?.match(url, {ignoreVary:true});
@@ -44,21 +65,32 @@ export function modelStore(name, notify = () => {}) {
       const file = await (await privateFile(url, false)).getFile();
       if (file.size) return new Response(file, {headers:{'Content-Length':String(file.size)}});
     } catch { /* first use, or private storage unavailable */ }
+    try {
+      const file = await databaseFile(url);
+      if (file?.size) return new Response(file, {headers:{'Content-Length':String(file.size)}});
+    } catch { /* storage disabled */ }
   }
   async function save(url, blob) {
+    const failures=[];
     try {
       const cache = await storage;
       if (cache) {
         await cache.put(url, new Response(blob, {headers:{'Content-Length':String(blob.size)}}));
         return true;
       }
-    } catch { /* fall back to a file without downloading again */ }
+      failures.push('Cache: '+openError);
+    } catch (e) { failures.push('Cache: '+e.name); }
     try {
       const writer = await (await privateFile(url, true)).createWritable();
       await blob.stream().pipeTo(writer);
       return true;
-    } catch {
-      notify('warning',url);
+    } catch (e) { failures.push('Files: '+e.name); }
+    try {
+      await databaseFile(url,blob);
+      return true;
+    } catch (e) {
+      failures.push('Database: '+e.name);
+      notify('warning',url,failures.join(' · '));
       return false;
     }
   }
@@ -79,7 +111,7 @@ export function modelStore(name, notify = () => {}) {
       try {
         if (url.endsWith('.onnx')) notify('saving',url);
         await save(url, await response.blob());
-      } catch { notify('warning',url); }
+      } catch (e) { notify('warning',url,e.name); }
     },
     async fetchFile(url) {
       const hit = await this.match(url);
