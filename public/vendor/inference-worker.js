@@ -1,3 +1,4 @@
+import {modelStore, VOICE_CACHE, VOICE_FILES, POCKET_ROOT} from './model-store.js';
 // Adapted from KevinAHM/pocket-tts-web (Apache-2.0). Changes: configurable asset host, custom-mic-only voice, French bundle, caching, load requested language. See CODE-LICENSE.
 // Pocket TTS ONNX Web Worker
 console.log("Pocket TTS Worker Starting...");
@@ -7,13 +8,7 @@ let ort = null;
 
 const DEFAULT_LANGUAGE = "english_2026-04";
 const LANGUAGE_BUNDLES = ["english_2026-04", "french_24l", "italian"];
-const MODEL_STEMS = {
-    mimi_encoder: "mimi_encoder_int8.onnx",
-    text_conditioner: "text_conditioner_int8.onnx",
-    flow_lm_main: "flow_lm_main_int8.onnx",
-    flow_lm_flow: "flow_lm_flow_int8.onnx",
-    mimi_decoder: "mimi_decoder_int8.onnx",
-};
+const MODEL_STEMS = Object.fromEntries(VOICE_FILES.map(stem=>[stem, stem+'_int8.onnx']));
 const DEBUG_LOGS = false;
 const CHUNK_GAP_SEC = 0.25;
 const MAX_FRAMES = 500;
@@ -21,7 +16,7 @@ const LSD_STEPS = 1;
 const RESET_FLOW_STATE_EACH_CHUNK = true;
 const RESET_MIMI_STATE_EACH_CHUNK = true;
 
-let modelRoot = "https://huggingface.co/KevinAHM/pocket-tts-onnx/resolve/58a6d00cf13d239b6748cb0769f35c580a8f606c/onnx/";
+let modelRoot = POCKET_ROOT;
 let currentLanguage = DEFAULT_LANGUAGE;
 let currentBundleDir = null;
 let bundleMetadata = null;
@@ -544,16 +539,10 @@ async function loadOrt() {
     precomputeFlowBuffers();
 }
 
-async function cachedFetch(url) {
-    let cache;
-    try { cache = await caches.open("relay-pocket-v1"); } catch {}
-    const hit = await cache?.match(url);
-    if (hit) return hit;
-    const response = await fetch(url);
-    if (!response.ok) throw new Error("Cannot download " + url.split("/").pop() + " (" + response.status + ")");
-    if (cache) { try { await cache.put(url, response.clone()); } catch {} }
-    return response;
-}
+const voiceStore = modelStore(VOICE_CACHE, (action,url) => {
+    postMessage({type:'storage', action, file:url.split('/').pop()});
+});
+const cachedFetch = url => voiceStore.fetchFile(url);
 async function createCachedSession(url, options) {
     postMessage({type:"status", status:"Loading " + url.split("/").pop(), state:"loading"});
     return ort.InferenceSession.create(await (await cachedFetch(url)).arrayBuffer(), options);
