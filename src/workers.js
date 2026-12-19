@@ -7,8 +7,9 @@ export class InferenceClient {
   close(){this.worker.terminate();for(const p of this.pending.values())p.reject(new Error('Stopped'));this.pending.clear()}
 }
 export class PocketClient {
-  constructor(onStatus){this.worker=new Worker(new URL('vendor/inference-worker.js',new URL(import.meta.env.BASE_URL,location.href)),{type:'module'});this.pending=null;this.sampleRate=24000;this.onStatus=onStatus;
+  constructor(onStatus,onStorage){this.worker=new Worker(new URL('vendor/inference-worker.js',new URL(import.meta.env.BASE_URL,location.href)),{type:'module'});this.pending=null;this.sampleRate=24000;this.onStatus=onStatus;
     this.worker.onmessage=({data:m})=>{
+      if(m.type==='storage'){onStorage(m);return}
       if(m.type==='status'){onStatus(m.status);return}
       if(m.type==='audio_chunk'){this.pending?.chunk?.(m.data,this.sampleRate,m.metrics);return}
       if(m.type==='bundle_loaded')this.sampleRate=m.sampleRate;

@@ -1,19 +1,29 @@
 import {env,pipeline} from '@huggingface/transformers';
 import {translationRoute,language} from './core.js';
-env.allowLocalModels=false;env.useBrowserCache=true;
+env.allowLocalModels=false;env.useBrowserCache=false;
 // No SharedArrayBuffer on default GitHub Pages: use a single WASM thread.
 if(env.backends?.onnx?.wasm){
   env.backends.onnx.wasm.numThreads=self.crossOriginIsolated?Math.min(navigator.hardwareConcurrency||2,4):1;
   env.backends.onnx.wasm.wasmPaths=new URL('../runtime/asr/',self.location.href).href;
 }
 let asr=null, translators=new Map(), options=null, actualBackend='wasm';
-const progress=(stage)=>(p)=>{if(p.status==='progress'||p.status==='initiate'||p.status==='done')postMessage({type:'progress',stage,file:p.file||p.name,percent:p.progress});};
 async function setup(config){
+  const moduleUrl=new URL('../vendor/model-store.js',self.location.href).href;
+  const {modelStore,ASR_CACHE}=await import(/* @vite-ignore */ moduleUrl);
+  env.useCustomCache=true;
+  let stageName='';
+  env.customCache=modelStore(ASR_CACHE,(action,url)=>{
+    postMessage({type:'progress',action,stage:stageName,file:url.split('/').pop()});
+  });
   if(config.modelHost){env.remoteHost=config.modelHost.replace(/\/?$/,'/');env.remotePathTemplate='{model}/';}
   actualBackend=config.backend==='auto'?(self.navigator.gpu?'webgpu':'wasm'):config.backend;
   if(actualBackend==='webgpu'&&!await navigator.gpu?.requestAdapter())throw new Error('No WebGPU adapter found. Select WASM and retry.');
   const load=async(task,id,dtype,stage)=>{
-    try{return await pipeline(task,id,{device:actualBackend,dtype,progress_callback:progress(stage)})}
+    stageName=stage;
+    postMessage({type:'progress',stage,action:'init'});
+    // Without a progress_callback Transformers.js uses native arrayBuffer().
+    // Its chunk reader reallocates on every chunk if Content-Length is absent.
+    try{return await pipeline(task,id,{device:actualBackend,dtype})}
     catch(e){throw new Error(stage+' could not load ('+actualBackend+', '+dtype+'): '+e.message)}
   };
   if(actualBackend==='wasm'&&(config.asrDtype==='fp16'||config.mtDtype==='fp16'))throw new Error('FP16 requires WebGPU for this prototype. Choose INT8 or WebGPU.');
