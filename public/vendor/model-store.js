@@ -5,6 +5,13 @@ export const VOICE_CACHE = 'relay-pocket-v1';
 export const POCKET_ROOT = 'https://huggingface.co/KevinAHM/pocket-tts-onnx/resolve/58a6d00cf13d239b6748cb0769f35c580a8f606c/onnx/';
 export const VOICE_FILES = ['mimi_encoder','text_conditioner','flow_lm_main','flow_lm_flow','mimi_decoder'];
 
+export const whisperModels = {
+  tiny: {q8:41,fp16:76,note:'Smallest download'},
+  base: {q8:77,fp16:146,note:'Balanced'},
+  small: {q8:249,fp16:486,note:'Larger model'}
+};
+export const whisperId = config => 'onnx-community/whisper-'+(config.asrModel||'small');
+
 export function weightFiles(config, legs, voice) {
   const files = [];
   const mirror = config.modelHost && config.modelHost.replace(/\/?$/, '/');
@@ -14,7 +21,7 @@ export function weightFiles(config, legs, voice) {
       files.push([ASR_CACHE, base + 'onnx/' + stem + '_' + (dtype === 'q8' ? 'quantized' : dtype) + '.onnx']);
     }
   }
-  add('onnx-community/whisper-small', config.asrDtype);
+  add(whisperId(config), config.asrDtype);
   for (const leg of legs) add(leg.id, config.mtDtype);
   if (config.voiceMode === 'pocket') {
     const root = mirror ? mirror + 'KevinAHM/pocket-tts-onnx/onnx/' : POCKET_ROOT;
@@ -25,23 +32,28 @@ export function weightFiles(config, legs, voice) {
 
 // Some browsers expose Cache Storage but reject large writes. Keep a second
 // storage route for those files only. Closing the writer commits the new data.
+async function fileKey(url) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(url));
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,'0')).join('');
+}
 async function privateFile(url, create) {
   const root = await navigator.storage.getDirectory();
   const dir = await root.getDirectoryHandle('relay-weights-v1', {create});
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(url));
-  const key = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,'0')).join('');
-  return dir.getFileHandle(key, {create});
+  return dir.getFileHandle(await fileKey(url), {create});
 }
 
 // A Blob record keeps large payloads outside the IndexedDB structured-clone
 // message. A completed transaction is the only success signal for writes.
-async function databaseFile(url, blob) {
-  const db = await new Promise((resolve,reject)=>{
+function openDatabase() {
+  return new Promise((resolve,reject)=>{
     const request = indexedDB.open('relay-models-v1',1);
     request.onupgradeneeded = () => request.result.createObjectStore('files');
     request.onerror = () => reject(request.error);
     request.onsuccess = () => resolve(request.result);
   });
+}
+async function databaseFile(url, blob) {
+  const db = await openDatabase();
   try {
     return await new Promise((resolve,reject)=>{
       const tx = db.transaction('files',blob ? 'readwrite' : 'readonly');
@@ -51,6 +63,43 @@ async function databaseFile(url, blob) {
       tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
     });
   } finally { db.close(); }
+}
+
+// The Transformers cache can be shared with other apps on this origin.
+// Remove only exact Relay weight keys, including older model choices.
+export async function removeWeights(files) {
+  const urls = [...files.keys()];
+  const tasks = [];
+  if (globalThis.caches) tasks.push((async()=>{
+    const stores = new Map();
+    for (const [url,name] of files) {
+      if (!stores.has(name)) stores.set(name,await caches.open(name));
+      await stores.get(name).delete(url,{ignoreVary:true});
+    }
+  })());
+  if (navigator.storage?.getDirectory) tasks.push((async()=>{
+    const root = await navigator.storage.getDirectory();
+    let dir;
+    try { dir = await root.getDirectoryHandle('relay-weights-v1'); }
+    catch(e) { if(e.name==='NotFoundError')return; throw e; }
+    for (const url of urls) {
+      try { await dir.removeEntry(await fileKey(url)); }
+      catch(e) { if(e.name!=='NotFoundError')throw e; }
+    }
+  })());
+  if (globalThis.indexedDB) tasks.push((async()=>{
+    const db = await openDatabase();
+    try {
+      await new Promise((resolve,reject)=>{
+        const tx=db.transaction('files','readwrite');
+        tx.oncomplete=resolve;
+        tx.onabort=()=>reject(tx.error);
+        for(const url of urls)tx.objectStore('files').delete(url);
+      });
+    } finally { db.close(); }
+  })());
+  const results=await Promise.allSettled(tasks);
+  if(results.some(r=>r.status==='rejected'))throw Error('Some storage could not be cleared. Check site data in your browser.');
 }
 
 export function modelStore(name, notify = () => {}, session = new Map()) {

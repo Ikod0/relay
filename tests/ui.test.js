@@ -34,6 +34,7 @@ function browserChecks(){
     check(fits(),'horizontal overflow');
     check(el('source-fr').ariaSelected==='true','initial language');
     check(el('mt-model').value==='marian','smaller default model');
+    check(el('asr-model').value==='base'&&el('download-budget').textContent.includes('333 MB'),'lightweight defaults');
     check(height('source-picker')<3*height('source-fr'),'wheel height');
     check(height('source-en')<height('source-fr'),'wheel perspective');
     check(!el('settings-dialog').open&&!document.querySelector('input[type=checkbox]'),'hidden settings');
@@ -45,6 +46,11 @@ function browserChecks(){
     el('settings-open').click();
     const modal=el('settings-dialog');
     check(modal.open&&modal.scrollWidth<=modal.clientWidth,'settings size');
+    el('asr-model').value='small';
+    el('asr-model').dispatchEvent(new Event('change'));
+    check(el('download-budget').textContent.includes('505 MB'),'larger recognition model');
+    el('lightweight').click();
+    check(el('asr-model').value==='base'&&el('voice-mode').value==='pocket','keep voice matching');
     el('settings-close').click();
     check(!modal.open,'close dialog');
     const before=height('audio-stage');
@@ -62,7 +68,7 @@ function browserChecks(){
 }
 function startupChecks(){
   const mode=location.search.slice(1),workers=[];
-  localStorage.setItem('relay.preferences.v1',JSON.stringify({mtModel:'nllb'}));
+  localStorage.setItem('relay.preferences.v1',JSON.stringify({mtModel:'nllb',asrModel:'small'}));
   Object.defineProperty(window,'indexedDB',{value:null});
   Object.defineProperty(navigator,'storage',{value:null});
   caches.open=async()=>({match:async url=>mode==='partial'&&url.includes('encoder_model')?undefined:new Response('saved')});
@@ -78,7 +84,7 @@ function startupChecks(){
   const check=(ok,name)=>{if(!ok)throw Error(name)};
   addEventListener('DOMContentLoaded',async()=>{
     try{
-      check(el('mt-model').value==='nllb','saved model preference');
+      check(el('mt-model').value==='nllb'&&el('asr-model').value==='small','saved model preference');
       check(!requests&&!el('mic').disabled&&!el('swap').disabled,'idle controls');
       if(mode==='partial'){
         check(!workers.length&&el('download-budget').textContent.includes('7 of 9'),'partial cache');

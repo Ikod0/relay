@@ -44,7 +44,7 @@ The mirror helper supports `--marian-only` and `--no-pocket` to save disk space.
 |---|---|
 | Capture | AudioWorklet, mono PCM 20 ms frames, native echo cancellation |
 | Segmentation | energy VAD, 0.34 s silence endpoint, maximum ~3.1 s |
-| ASR | `onnx-community/whisper-small`, multilingual, INT8/fp16, WebGPU or WASM |
+| ASR | Multilingual Whisper Tiny, Base (default) or Small, INT8/fp16, WebGPU or WASM |
 | Translation | `Xenova/nllb-200-distilled-600M` (direct six directions), or `Xenova/opus-mt-{en-fr,fr-en,en-it,it-en}` |
 | Marian FR ↔ IT | Two verified English-pivot models, explicitly indicated in UI |
 | Voice | Pocket TTS, KevinAHM multilingual INT8 ONNX export; English (April 2026), Italian and French 24-layer language bundles |
@@ -54,11 +54,12 @@ The mirror helper supports `--marian-only` and `--no-pocket` to save disk space.
 | Storage | browser cache only for weights and static shell; no persistent voice/audio/transcripts |
 
 ### Download estimates (decimal, weights only, excluding graph/runtime memory)
-- Whisper small: INT8 ~249 MB; FP16 ~486 MB.
+- Whisper Tiny, Base and Small use about 41, 77 and 249 MB respectively in INT8, or 76, 146 and 486 MB in FP16.
 - NLLB: INT8 ~895 MB; FP16 ~1.76 GB, for the merged decoder and encoder. This exceeds the raw parameter-size estimate because exported graph weights are duplicated.
 - Marian: ~100–110 MB INT8 per pair; two for FR/IT in either direction.
 - Pocket TTS: ~146 MB English/Italian; ~375 MB French 24-layer. These language bundles are loaded only for the target direction.
-- New setups use MarianMT. Default FR → EN with voice matching needs roughly 505 MB of weights. Existing selections are preserved. Choosing MarianMT instead of NLLB may require a one-time download for the language pair. WebGPU availability is not a guarantee of adequate memory or speed. FP16 requires WebGPU and compatible hardware.
+- **Use lightweight models** selects Whisper Base and MarianMT in INT8 and keeps the selected voice. Default FR → EN needs roughly 333 MB of weights with voice matching or 187 MB with a local device voice. Smaller models may make more recognition errors. FP16 requires WebGPU and compatible hardware.
+- Older installations without a saved Whisper choice start with Base. Select Small to reuse previous Whisper Small packs. Switching models leaves older files in storage. **Remove saved weights** clears known ONNX weights for all language pairs on the default host and current mirror after confirmation. It keeps preferences, runtime files, small configuration files and exported packs. To clear a previous mirror, enter its URL first.
 - When all selected weights are saved, Relay begins preparing them on page open. Tapping the mic reuses that work. Runtime and configuration files may still need a network connection. Only a mic tap requests microphone access.
 
 ### Latency and limitations
@@ -70,7 +71,7 @@ Device voice mode explicitly requires a local service voice, so some mobile devi
 The export contains phrase-start to first scheduled audio (or captions, if selected), phrase-end to output, ASR/MT time, ASR+MT computation real-time factor, TTS total time, source pitch and energy. Web Audio scheduled latency is an estimate; physical speaker output delay is not hardware measured. Use the same prerecorded script in each direction and change one variable at a time (model, precision, synthesis). Assess transcription and translation accuracy manually, with latency, dropped/aborted runs and speaker similarity on the target device.
 
 ## Attribution and license
-- Whisper ONNX: https://huggingface.co/onnx-community/whisper-small (upstream Whisper MIT).
+- Whisper ONNX [Tiny](https://huggingface.co/onnx-community/whisper-tiny), [Base](https://huggingface.co/onnx-community/whisper-base) and [Small](https://huggingface.co/onnx-community/whisper-small) use upstream Whisper (MIT).
 - Marian models: https://huggingface.co/Xenova (check each underlying Helsinki-NLP model's license).
 - NLLB: https://huggingface.co/Xenova/nllb-200-distilled-600M — CC BY-NC 4.0; intended for noncommercial testing.
 - Pocket TTS: https://github.com/kyutai-labs/pocket-tts and https://huggingface.co/KevinAHM/pocket-tts-onnx (CC BY 4.0 ONNX weights). The worker and browser SentencePiece implementation were adapted from https://huggingface.co/spaces/KevinAHM/pocket-tts-web, Apache-2.0 code; see `public/vendor/CODE-LICENSE`. Changes include mounting the worker for another application, configurable model host, French bundle, cache-aware sequential initialization, speaker state cleanup, and local ONNX runtime.

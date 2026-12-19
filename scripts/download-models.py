@@ -12,7 +12,7 @@ p.add_argument('--marian-only',action='store_true')
 p.add_argument('--no-pocket',action='store_true')
 args=p.parse_args()
 precision=['quantized']+(['fp16'] if args.fp16 else [])
-models=['onnx-community/whisper-small','Xenova/opus-mt-en-fr','Xenova/opus-mt-fr-en','Xenova/opus-mt-en-it','Xenova/opus-mt-it-en']
+models=['onnx-community/whisper-tiny','onnx-community/whisper-base','onnx-community/whisper-small','Xenova/opus-mt-en-fr','Xenova/opus-mt-fr-en','Xenova/opus-mt-en-it','Xenova/opus-mt-it-en']
 if not args.marian_only: models.append('Xenova/nllb-200-distilled-600M')
 for repo in models:
     patterns=['*.json','*.model','*.txt','*.spm','README.md','LICENSE*']

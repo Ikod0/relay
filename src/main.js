@@ -1,7 +1,7 @@
 import {makeWheel,flag} from './wheels.js';
 import {packWeights,unpackWeights} from './weight-pack.js';
-import {inspectWeights,weightFiles,modelStore} from '../public/vendor/model-store.js';
-import {language,Segmenter,resample,concat,prosody,chooseReference,translationRoute} from './core.js';
+import {inspectWeights,weightFiles,modelStore,removeWeights,whisperModels} from '../public/vendor/model-store.js';
+import {LANGS,language,Segmenter,resample,concat,prosody,chooseReference,translationRoute} from './core.js';
 import {InferenceClient,PocketClient} from './workers.js';
 
 const $=id=>document.getElementById(id);
@@ -48,10 +48,10 @@ ui.dialog.addEventListener('click',e=>{
   if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)ui.dialog.close();
 });
 function lockControls(lock){
-  for(const id of ['asr-dtype','mt-model','mt-dtype','voice-mode','expression','backend','model-host','swap','prepare','open-pack','save-pack','test-translation','test-text'])$(id).disabled=lock;
+  for(const id of ['asr-model','asr-dtype','mt-model','mt-dtype','voice-mode','expression','backend','model-host','swap','prepare','open-pack','save-pack','clear-weights','lightweight','test-translation','test-text'])$(id).disabled=lock;
   ui.source.setAttribute('aria-disabled',String(lock));ui.target.setAttribute('aria-disabled',String(lock));ui.source.style.pointerEvents=lock?'none':'';ui.target.style.pointerEvents=lock?'none':'';
 }
-function settings(){return {source,target,asrDtype:$('asr-dtype').value,mtDtype:$('mt-dtype').value,mtModel:$('mt-model').value,voiceMode:ui.voice.value,expression:Number(ui.expr.value),backend:$('backend').value,modelHost:$('model-host').value.trim()}}
+function settings(){return {source,target,asrModel:$('asr-model').value,asrDtype:$('asr-dtype').value,mtDtype:$('mt-dtype').value,mtModel:$('mt-model').value,voiceMode:ui.voice.value,expression:Number(ui.expr.value),backend:$('backend').value,modelHost:$('model-host').value.trim()}}
 const signature=c=>JSON.stringify({...c,expression:0});
 const moveSource=makeWheel(ui.source,'source',value=>setLang('source',value));
 const moveTarget=makeWheel(ui.target,'target',value=>setLang('target',value));
@@ -68,12 +68,13 @@ function setLang(id,value){
   updateLabels();invalidateIfChanged();
 }
 function updateLabels(warm=false){
+  $('asr-note').textContent=whisperModels[$('asr-model').value].note;
   updateBudget(warm);
   $('source-flag').innerHTML=flag(source);$('target-flag').innerHTML=flag(target);$('source-title').textContent=language(source).name;$('target-title').textContent=language(target).name;
   $('mt-note').textContent=$('mt-model').value==='marian'?(translationRoute('marian',source,target).length===2?'Via English · two models':'Direct · pair-specific'):'Direct · all languages';
 }
 const prefKey='relay.preferences.v1';
-const prefFields={'asr-dtype':'asrDtype','mt-dtype':'mtDtype','mt-model':'mtModel','voice-mode':'voiceMode','backend':'backend'};
+const prefFields={'asr-model':'asrModel','asr-dtype':'asrDtype','mt-dtype':'mtDtype','mt-model':'mtModel','voice-mode':'voiceMode','backend':'backend'};
 function savePreferences(){
   const c=settings(),prefs={source,target};
   for(const key of Object.values(prefFields))prefs[key]=c[key];
@@ -106,12 +107,49 @@ const session=new Map();
 const fileTools=document.createElement('div');
 fileTools.innerHTML=`
   <div class="test-actions">
+    <button class="text-btn" id="lightweight">Use lightweight models</button>
+    <button class="text-btn" id="clear-weights">Remove saved weights</button>
+  </div>
+  <div class="helper" role="status" id="model-note"></div>
+  <div class="test-actions">
     <button class="text-btn" id="open-pack">Open model pack</button>
     <button class="text-btn" id="save-pack" hidden>Save model pack</button>
     <input id="pack-file" type="file" hidden>
   </div>
   <div class="helper" role="status" id="pack-note">Open only .relay files you saved yourself. Packs contain weights only.</div>`;
 storageLine.after(fileTools);
+$('lightweight').onclick=()=>{
+  $('asr-model').value='base';$('mt-model').value='marian';
+  $('asr-dtype').value=$('mt-dtype').value='q8';
+  clearError();invalidateIfChanged();updateLabels(true);
+  $('model-note').textContent='Whisper Base and MarianMT selected in INT8. Voice settings unchanged.';
+};
+function knownWeights(){
+  const files=new Map();
+  for(const modelHost of new Set(['',settings().modelHost])){
+    for(const asrModel of Object.keys(whisperModels))for(const dtype of ['q8','fp16']){
+      const config={modelHost,asrModel,asrDtype:dtype,mtDtype:dtype,voiceMode:'pocket'};
+      for(const src of LANGS)for(const dst of LANGS){
+        if(src===dst)continue;
+        const legs=['marian','nllb'].flatMap(engine=>translationRoute(engine,src.id,dst.id));
+        for(const [name,url] of weightFiles(config,legs,dst.pocket))files.set(url,name);
+      }
+    }
+  }
+  return files;
+}
+$('clear-weights').onclick=async()=>{
+  if(!confirm('Remove saved Relay weights for all languages from this browser? This includes the default host and current mirror. You will need to download or open a pack again. Settings and exported files stay intact.'))return;
+  ++checkId;loading=true;lockControls(true);ui.mic.disabled=true;
+  disposeModels();session.clear();storageWarning=false;clearError();
+  $('pack-note').textContent='';$('save-pack').hidden=true;
+  $('model-note').textContent='Removing saved weights…';
+  try{
+    await removeWeights(knownWeights());
+    $('model-note').textContent='Saved weights removed. Settings and exported packs kept.';
+  }catch(e){$('model-note').textContent=e.message}
+  finally{loading=false;lockControls(false);ui.mic.disabled=false;updateBudget();requestWave()}
+};
 const currentWeights=()=>weightFiles(settings(),translationRoute($('mt-model').value,source,target),language(target).pocket);
 const activeFiles=()=>new Map(currentWeights().filter(([,url])=>session.has(url)).map(([,url])=>[url,session.get(url)]));
 $('open-pack').onclick=()=>$('pack-file').click();
@@ -147,10 +185,10 @@ $('save-pack').onclick=async()=>{
 };
 async function updateBudget(warm=false){
   const id=++checkId,c=settings(),legs=translationRoute(c.mtModel,source,target);
-  const a=c.asrDtype==='q8'?249:486,
+  const a=whisperModels[c.asrModel][c.asrDtype],
   m=c.mtModel==='nllb'?(c.mtDtype==='q8'?895:1760):legs.length*(c.mtDtype==='q8'?110:220),
   v=c.voiceMode==='pocket'?(target==='fr'?375:146):0;
-  const size=((a+m+v)/1000).toFixed(2)+' GB';
+  const size=a+m+v<1000?(a+m+v)+' MB':((a+m+v)/1000).toFixed(2)+' GB';
   $('download-budget').textContent='Selected weights ≈ '+size+' · Checking this device…';
   try{
     if(id!==checkId)return;
@@ -312,7 +350,7 @@ async function pumpInference(){
       append(ui.original,result.text);append(ui.translated,result.translation);
       const p=prosody(seg.audio,rate),ratio=(result.asrMs+result.mtMs)/Math.max(1,p.seconds*1000);
       ui.rtf.textContent=ratio.toFixed(2)+'×';
-      const metric={source:sessionConfig.source,target:sessionConfig.target,asrDtype:sessionConfig.asrDtype,mtDtype:sessionConfig.mtDtype,mtModel:sessionConfig.mtModel,voiceMode:sessionConfig.voiceMode,backend:$('gpu-note').textContent,durationSec:p.seconds,asrMs:Math.round(result.asrMs),translationMs:Math.round(result.mtMs),rtf:ratio,pitchHz:p.pitchHz,rms:p.rms,firstOutputMs:null,afterPhraseMs:null,ttsMs:null};
+      const metric={source:sessionConfig.source,target:sessionConfig.target,asrModel:sessionConfig.asrModel,asrDtype:sessionConfig.asrDtype,mtDtype:sessionConfig.mtDtype,mtModel:sessionConfig.mtModel,voiceMode:sessionConfig.voiceMode,backend:$('gpu-note').textContent,durationSec:p.seconds,asrMs:Math.round(result.asrMs),translationMs:Math.round(result.mtMs),rtf:ratio,pitchHz:p.pitchHz,rms:p.rms,firstOutputMs:null,afterPhraseMs:null,ttsMs:null};
       benchmark.push(metric);
       if(sessionConfig.voiceMode==='none'){recordLatency({metric,seg},performance.now());continue}
       synthQueue.push({seg,text:result.translation,metric,p});updateQueue();pumpSynthesis();
@@ -412,7 +450,7 @@ updateLabels(true);updateVoice();clearText();requestWave();
 new ResizeObserver(requestWave).observe(ui.wave);
 document.addEventListener('visibilitychange',requestWave);
 ui.swap.onclick=()=>setLang('source',target);
-for(const id of ['asr-dtype','mt-dtype','mt-model','backend','model-host','voice-mode'])$(id).addEventListener('change',()=>{clearError();updateLabels();updateVoice();invalidateIfChanged()});
+for(const id of ['asr-model','asr-dtype','mt-dtype','mt-model','backend','model-host','voice-mode'])$(id).addEventListener('change',()=>{clearError();$('model-note').textContent='';updateLabels();updateVoice();invalidateIfChanged()});
 ui.expr.oninput=()=>$('expression-value').textContent=ui.expr.value+'%';
 ui.prepare.onclick=loadModels;
 $('test-translation').onclick=async()=>{

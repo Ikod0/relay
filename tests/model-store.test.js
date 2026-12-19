@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {modelStore,weightFiles,inspectWeights,ASR_CACHE,VOICE_CACHE} from '../public/vendor/model-store.js';
+import {modelStore,weightFiles,inspectWeights,removeWeights,ASR_CACHE,VOICE_CACHE} from '../public/vendor/model-store.js';
 import {translationRoute,language} from '../src/core.js';
 
 const config={modelHost:'',asrDtype:'q8',mtDtype:'q8',voiceMode:'pocket'};
@@ -15,6 +15,7 @@ function mockCache(t) {
     const entries=buckets.get(name);
     return {
       async match(key){return entries.get(key)?.clone()},
+      async delete(key){return entries.delete(key)},
       async put(key,value){entries.set(key,value)}
     };
   }};
@@ -25,9 +26,24 @@ test('weight inventory distinguishes pair, precision, voice and mirror',()=>{
   assert.equal(files.length,9);
   assert.equal(url,'https://huggingface.co/onnx-community/whisper-small/resolve/main/onnx/encoder_model_quantized.onnx');
   assert.equal(files[8][0],VOICE_CACHE);
+  const tiny=weightFiles({...config,asrModel:'tiny'},translationRoute('nllb','fr','en'),language('en').pocket);
+  assert.equal(tiny[0][1],url.replace('whisper-small','whisper-tiny'));
+  assert.deepEqual(tiny.slice(2),files.slice(2));
   const pivot=weightFiles({...config,modelHost:'https://test.invalid/m',voiceMode:'none',mtDtype:'fp16'},translationRoute('marian','fr','it'));
   assert.equal(pivot.length,6);
   assert.equal(pivot[5][1],'https://test.invalid/m/Xenova/opus-mt-en-it/onnx/decoder_model_merged_fp16.onnx');
+});
+
+test('remove only requested model files from caches and private storage',async t=>{
+  const buckets=mockCache(t);
+  const removed=[];
+  navigator.storage={getDirectory:async()=>({getDirectoryHandle:async()=>({removeEntry:async key=>removed.push(key)})})};
+  for(const [name,key] of files)await (await caches.open(name)).put(key,new Response('weight'));
+  buckets.get(ASR_CACHE).set('unrelated',new Response('keep'));
+  await removeWeights(new Map(files.map(([name,key])=>[key,name])));
+  assert.equal(new Set(removed).size,files.length);
+  assert.deepEqual([...buckets.get(ASR_CACHE).keys()],['unrelated']);
+  assert.equal(buckets.get(VOICE_CACHE).size,0);
 });
 
 test('existing caches survive restart, only missing files download, then no network',async t=>{

@@ -1,4 +1,4 @@
-import {modelStore,ASR_CACHE} from '../public/vendor/model-store.js';
+import {modelStore,ASR_CACHE,whisperId} from '../public/vendor/model-store.js';
 import {env,pipeline} from '@huggingface/transformers';
 import {translationRoute,language} from './core.js';
 env.allowLocalModels=false;env.useBrowserCache=false;
@@ -32,7 +32,7 @@ async function setup(config){
     catch(e){throw new Error(stage+' could not load ('+actualBackend+', '+dtype+'): '+e.message)}
   };
   if(actualBackend==='wasm'&&(config.asrDtype==='fp16'||config.mtDtype==='fp16'))throw new Error('FP16 requires WebGPU for this prototype. Choose INT8 or WebGPU.');
-  asr=await load('automatic-speech-recognition','onnx-community/whisper-small',config.asrDtype,'Whisper small');
+  asr=await load('automatic-speech-recognition',whisperId(config),config.asrDtype,'Whisper '+config.asrModel);
   for(const leg of translationRoute(config.mtModel,config.source,config.target)){
     if(!translators.has(leg.id))translators.set(leg.id,await load('translation',leg.id,config.mtDtype,leg.id.split('/')[1]));
   }
