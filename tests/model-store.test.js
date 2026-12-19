@@ -93,3 +93,27 @@ test('failed download leaves no cache entry',async t=>{
   await assert.rejects(store.fetchFile(url),/503/);
   assert.equal(await store.has(url),false);
 });
+
+import {packWeights,unpackWeights} from '../src/weight-pack.js';
+test('a saved pack supplies all nine weights after restart without storage or network',async t=>{
+  const session=new Map();
+  t.mock.method(globalThis,'fetch',async()=>{throw Error('Network disabled')});
+  for(const [name,key] of files){
+    await modelStore(name,(event,id,detail,blob)=>{
+      if(event==='warning'&&blob)session.set(id,blob);
+    }).put(key,new Response('model '+key));
+  }
+  const pack=packWeights(session);
+  const reopened=await unpackWeights(pack);
+  for(const [name,key] of files){
+    const store=modelStore(name,()=>{},reopened);
+    assert.equal(await (await store.fetchFile(key)).text(),'model '+key);
+  }
+  assert.equal(reopened.size,9);
+});
+test('reject truncated, oversized and malformed model packs',async()=>{
+  const pack=packWeights(new Map([[url,new Blob(['weight'])]]));
+  for(const bad of [pack.slice(0,-1),new Blob(['junk']),new Blob([pack,'junk']),new Blob(['xxxxxxxxxxxxxxxxxxx'])]){
+    await assert.rejects(unpackWeights(bad),/complete/);
+  }
+});
