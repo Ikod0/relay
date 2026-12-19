@@ -102,21 +102,75 @@ export async function removeWeights(files) {
   if(results.some(r=>r.status==='rejected'))throw Error('Some storage could not be cleared. Check site data in your browser.');
 }
 
+// Read the entire response before accepting it, including failures mid-stream.
+// One large transfer at a time avoids competing for memory on phones.
+export function modelDownloader(request,notify) {
+  let queue=Promise.resolve();
+  async function download(url,options) {
+    const file=url.split('/').pop();
+    for(let attempt=0;attempt<3;attempt++){
+      if(attempt){
+        notify('retry',url,attempt);
+        await new Promise(resolve=>setTimeout(resolve,500*attempt));
+      }
+      try{
+        const response=await request(url,attempt?{...options,cache:'reload'}:options);
+        if(response.status!==200){
+          if(![408,429].includes(response.status)&&response.status<500)return response;
+          void response.body?.cancel().catch(()=>{});
+          throw Error('HTTP '+response.status);
+        }
+        const total=Number(response.headers.get('Content-Length'));
+        let body=response;
+        if(total&&url.endsWith('.onnx')&&response.body&&typeof TransformStream!=='undefined'){
+          let loaded=0,last=0;
+          body=new Response(response.body.pipeThrough(new TransformStream({
+            transform(chunk,controller){
+              loaded+=chunk.byteLength;
+              if(loaded-last>=total/200){
+                last=loaded;notify('transfer',url,Math.min(1,loaded/total));
+              }
+              controller.enqueue(chunk);
+            }
+          })));
+        }
+        const blob=await body.blob();
+        if(!blob.size)throw Error('empty response');
+        return new Response(blob,{headers:{'Content-Length':String(blob.size)}});
+      }catch(e){
+        if(e.name==='AbortError')throw e;
+        if(attempt===2)throw Error('Download failed for '+file+' after 3 attempts ('+e.message+').');
+      }
+    }
+  }
+  return (url,options)=>{
+    if(!url.endsWith('.onnx'))return download(url,options);
+    const result=queue.then(()=>download(url,options));
+    queue=result.catch(()=>{});
+    return result;
+  };
+}
+
 export function modelStore(name, notify = () => {}, session = new Map()) {
+  const download=modelDownloader((...args)=>fetch(...args),notify);
   let openError;
   const storage = (async () => { try { return await caches.open(name); } catch (e) { openError=e.name;return null; } })();
-  async function lookup(url) {
+  async function lookup(url,info={}) {
     const local=session.get(url);
+    info.location='Temporary';
     if(local?.size)return new Response(local,{headers:{'Content-Length':String(local.size)}});
     try {
+      info.location='Cache Storage';
       const hit = await (await storage)?.match(url, {ignoreVary:true});
       if (hit?.status === 200) return hit;
     } catch { /* try private storage */ }
     try {
+      info.location='Browser private files';
       const file = await (await privateFile(url, false)).getFile();
       if (file.size) return new Response(file, {headers:{'Content-Length':String(file.size)}});
     } catch { /* first use, or private storage unavailable */ }
     try {
+      info.location='IndexedDB';
       const file = await databaseFile(url);
       if (file?.size) return new Response(file, {headers:{'Content-Length':String(file.size)}});
     } catch { /* storage disabled */ }
@@ -146,6 +200,14 @@ export function modelStore(name, notify = () => {}, session = new Map()) {
     }
   }
   return {
+    async describe(url) {
+      const info={};
+      const hit=await lookup(url,info);
+      if(!hit)return null;
+      info.bytes=Number(hit.headers.get('Content-Length'))||null;
+      void hit.body?.cancel().catch(()=>{});
+      return info;
+    },
     async has(url) {
       const hit = await lookup(url);
       if (hit) void hit.body?.cancel().catch(()=>{});
@@ -167,7 +229,7 @@ export function modelStore(name, notify = () => {}, session = new Map()) {
     async fetchFile(url) {
       const hit = await this.match(url);
       if (hit) return hit;
-      const response = await fetch(url);
+      const response = await download(url);
       if (response.status !== 200) throw Error('Cannot download ' + url.split('/').pop() + ' (' + response.status + ')');
       // Materialize once. Cloning a large streaming response can buffer an
       // entire second copy while the cache writer consumes the first.

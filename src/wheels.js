@@ -37,8 +37,7 @@ export function makeWheel(el,id,onSelect) {
       const front=Math.max(0,Math.cos(angle));
       const size=.68+.32*front;
       const y=Math.sin(angle)*51;
-      const tilt=-angle*.74*180/Math.PI;
-      item.style.transform='translateY('+y+'px) rotateX('+tilt+'deg) scale('+size+')';
+      item.style.transform='translateY('+y+'px) scale('+size+')';
       item.style.opacity=String(Math.max(0,(front-.115)/.885));
       item.style.zIndex=String(Math.round(front*100));
     });

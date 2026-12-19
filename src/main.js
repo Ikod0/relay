@@ -24,13 +24,15 @@ function showError(message){
   if(ui.dialog.open)ui.dialog.scrollTop=0;
 }
 function clearError(){ui.alert.hidden=true;$('settings-alert').hidden=true}
-function setProgress(text,p){
+let progressParts=new Map(),progressSteps=1;
+function setProgress(text){
   $('wave-area').hidden=true;
   ui.progressBox.hidden=false;
   ui.progressText.textContent=text;
-  ui.progressNum.textContent=Number.isFinite(p)?Math.round(p)+'%':'';
-  if(Number.isFinite(p))ui.progress.value=p;
-  else ui.progress.removeAttribute('value');
+  const completed=[...progressParts.values()].reduce((sum,n)=>sum+n,0);
+  const p=ready?100:Math.min(99,Math.floor(100*completed/progressSteps));
+  ui.progressNum.textContent=p+'%';
+  ui.progress.value=p;
 }
 function hideProgress(){
   ui.progressBox.hidden=true;
@@ -138,6 +140,32 @@ function knownWeights(){
   }
   return files;
 }
+let fileScan=0;
+async function showFiles(){
+  const scan=++fileScan;
+  if(!$('model-files').open)return;
+  const list=$('file-list'),stores=new Map(),rows=document.createDocumentFragment();
+  const selected=new Set(currentWeights().map(([,url])=>url));
+  list.textContent='Checking saved weights…';
+  const files=knownWeights();
+  for(const [url,name] of [...files].sort(([a],[b])=>Number(selected.has(b))-Number(selected.has(a)))){
+    if(scan!==fileScan)return;
+    if(!stores.has(name))stores.set(name,modelStore(name));
+    const info=await stores.get(name).describe(url);
+    const temporary=session.get(url);
+    if(!info&&!temporary&&!selected.has(url))continue;
+    const row=document.createElement('div'),title=document.createElement('strong');
+    const parts=url.split('/'),model=parts.includes('pocket-tts-onnx')?'Pocket TTS · '+parts.at(-2)
+      :parts.at(-3)==='main'?parts.at(-5):parts.at(-3);
+    title.textContent=model+' · '+parts.at(-1);
+    const bytes=info?.bytes||temporary?.size;
+    const location=info?.location||(temporary?'Temporary':'Missing');
+    row.append(title,location+(bytes?' · '+(bytes/1e6).toFixed(1)+' MB':'')+(selected.has(url)?' · Selected':'')+(url.startsWith('https://huggingface.co/')?'':' · Mirror'));
+    rows.append(row);
+  }
+  if(scan===fileScan)list.replaceChildren(rows);
+}
+$('model-files').ontoggle=showFiles;
 $('clear-weights').onclick=async()=>{
   if(!confirm('Remove saved Relay weights for all languages from this browser? This includes the default host and current mirror. You will need to download or open a pack again. Settings and exported files stay intact.'))return;
   ++checkId;loading=true;lockControls(true);ui.mic.disabled=true;
@@ -184,6 +212,7 @@ $('save-pack').onclick=async()=>{
   }catch(err){$('pack-note').textContent=err.message}
 };
 async function updateBudget(warm=false){
+  showFiles();
   const id=++checkId,c=settings(),legs=translationRoute(c.mtModel,source,target);
   const a=whisperModels[c.asrModel][c.asrDtype],
   m=c.mtModel==='nllb'?(c.mtDtype==='q8'?895:1760):legs.length*(c.mtDtype==='q8'?110:220),
@@ -225,8 +254,13 @@ function storageProgress({stage='Pocket TTS',action,file,detail,url,blob}){
     storageLine.textContent=(detail?.includes('QuotaExceededError')?'Browser storage limit reached.':'Browser could not save all files.')+' Use Save model pack once loading finishes, then open it next visit.';
     return;
   }
+  if(action==='initialized')progressParts.set(stage,1);
+  if(url?.endsWith('.onnx')){
+    if(action==='local'||action==='saving')progressParts.set(url,1);
+    if(action==='transfer')progressParts.set(url,Math.max(progressParts.get(url)||0,detail));
+  }
   if(!loading)return;
-  const label={init:'Preparing',download:'Downloading',local:'Reading from device',saving:'Saving to device'}[action]||'Preparing';
+  const label={init:'Preparing',initialized:'Ready',download:'Downloading',transfer:'Downloading',retry:'Retrying '+detail+'/2',local:'Reading from device',saving:'Saving to device'}[action]||'Preparing';
 
   const name=stage.startsWith('opus-mt-')?'MarianMT':stage.startsWith('nllb-')?'NLLB':stage;
   const part=file?.replace(/(_quantized|_fp16|_int8)?\.onnx$/,'').replace(/_model(_merged)?$/,'').replaceAll('_',' ');
@@ -252,6 +286,8 @@ function prepareModels(config){
   if(preparation&&selectedSig===sig)return preparation;
   disposeModels();
   selectedSig=sig;
+  progressParts.clear();
+  progressSteps=currentWeights().length+1+translationRoute(config.mtModel,config.source,config.target).length+Number(config.voiceMode==='pocket');
   ui.prepare.textContent='Preparing…';
   const task=(async()=>{
     if(config.modelHost){const u=new URL(config.modelHost);if(u.protocol!=='https:'&&u.hostname!=='localhost')throw Error('Use an HTTPS model mirror.')}
@@ -265,7 +301,7 @@ function prepareModels(config){
       await pocket.load(language(config.target).pocket,config.modelHost,activeFiles());
       if(preparation!==task)return false;
     }
-    ready=true;setStatus('Models ready');ui.prepare.textContent='Models loaded';return true;
+    ready=true;if(loading)setProgress('Models ready');setStatus('Models ready');ui.prepare.textContent='Models loaded';return true;
   })().catch(e=>{
     if(preparation!==task)return false;
     disposeModels();throw e;
@@ -282,9 +318,16 @@ async function loadModels(){
   savePreferences();storageWarning=false;storageLine.textContent='';
   try{navigator.storage?.persist?.().catch(()=>{})}catch{}
   clearError();loading=true;lockControls(true);ui.mic.disabled=true;setStatus('Preparing local models');
+  if(!preparation)progressParts.clear();
   setProgress(preparation?'Preparing saved models…':'Checking saved files…');startIcon();
   try{return await prepareModels(config)}
-  catch(e){showError((e.message||String(e))+'\nTry INT8, WASM or MarianMT on lower-memory devices.');return false}
+  catch(e){
+    const message=e.message||String(e);
+    const hint=/fetch|download|network|HTTP/i.test(message)
+      ?'Check your connection and retry. Open Settings → Model files on this device to see what’s missing. Saved weights will be reused.'
+      :'If WebGPU fails, try WASM with INT8.';
+    showError(message+'\n'+hint);return false;
+  }
   finally{loading=false;hideProgress();$('settings-open').disabled=false;ui.mic.disabled=false;lockControls(false);startIcon();updateBudget()}
 }
 async function ensureAudio(){

@@ -37,6 +37,8 @@ function browserChecks(){
     check(el('asr-model').value==='base'&&el('download-budget').textContent.includes('333 MB'),'lightweight defaults');
     check(height('source-picker')<3*height('source-fr'),'wheel height');
     check(height('source-en')<height('source-fr'),'wheel perspective');
+    const neighbor=new DOMMatrix(getComputedStyle(el('source-en')).transform);
+    check(Math.abs(neighbor.a-neighbor.d)<0.001,'uniform wheel scaling');
     check(!el('settings-dialog').open&&!document.querySelector('input[type=checkbox]'),'hidden settings');
     check(!el('prepare').getClientRects().length,'engine hidden');
     el('swap').click();
@@ -55,13 +57,15 @@ function browserChecks(){
     check(!modal.open,'close dialog');
     const before=height('audio-stage');
     window.Worker=class {
-      postMessage(){ this.onmessage({data:{type:'progress',action:'local',stage:'Whisper small'}}) }
+      postMessage(){ this.onmessage({data:{type:'progress',action:'local',url:'https://example.org/a.onnx',stage:'Whisper Base'}}) }
       terminate(){}
     };
     el('settings-open').click();
     el('prepare').click();
     check(!modal.open&&height('progress-box')>0&&height('wave')===0,'loading replaces signal');
     check(el('progress-text').textContent.includes('Reading from device'),'progress message');
+    check(el('progress-num').textContent==='8%'&&el('progress').value===8,'file progress');
+    check(el('progress-num').getBoundingClientRect().top>el('progress').getBoundingClientRect().bottom,'percentage below bar');
     check(height('audio-stage')===before&&fits(),'loading space');
     parent.document.body.dataset.check='passed';
   }catch(e){parent.document.body.dataset.check=e.message}

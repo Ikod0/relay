@@ -115,7 +115,10 @@ h3 {font-size:16px;letter-spacing:-.02em}
 .mic.finishing {background:#5579b8}
 #progress-box {width:min(80%,430px);min-width:0}
 .progress-label {font-size:14px;font-weight:550;color:var(--accent);text-align:center;overflow-wrap:anywhere}
-#progress-num:not(:empty) {margin-left:8px;font-variant-numeric:tabular-nums}
+#progress-num {margin-top:6px;color:var(--blue);font-size:13px;font-weight:300;text-align:center;font-variant-numeric:tabular-nums}
+#file-list {overflow-wrap:anywhere}
+#file-list>div {padding:8px 0;border-bottom:1px solid var(--pale)}
+#file-list strong {display:block;color:var(--accent);font-weight:550}
 progress {
   display:block;margin-top:15px;width:100%;height:7px;appearance:none;
   border:none;overflow:hidden;border-radius:12px;background:#dbe9ff;accent-color:var(--blue);

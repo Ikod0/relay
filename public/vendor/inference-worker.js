@@ -1,4 +1,4 @@
-import {modelStore, VOICE_CACHE, VOICE_FILES, POCKET_ROOT} from './model-store.js?v=3';
+import {modelStore, VOICE_CACHE, VOICE_FILES, POCKET_ROOT} from './model-store.js?v=4';
 // Adapted from KevinAHM/pocket-tts-web (Apache-2.0). Changes: configurable asset host, custom-mic-only voice, French bundle, caching, load requested language. See CODE-LICENSE.
 // Pocket TTS ONNX Web Worker
 console.log("Pocket TTS Worker Starting...");

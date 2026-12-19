@@ -47,8 +47,9 @@
           </button>
         </div>
         <div id="progress-box" hidden>
-          <div class="progress-label" role="status"><span id="progress-text"></span><span id="progress-num"></span></div>
+          <div class="progress-label" role="status" id="progress-text"></div>
           <progress id="progress" max="100" aria-label="Preparing models"></progress>
+          <div id="progress-num" aria-hidden="true"></div>
         </div>
       </div>
       <div id="status" class="sr-only" role="status"></div>
@@ -91,6 +92,10 @@
   <div id="expression-row" class="setting-row expression"><div><strong>Voice expression</strong><small id="expression-note">Match recent speech</small></div><label class="slider"><input id="expression" type="range" min="0" max="100" step="25" value="50" aria-label="Expression preservation"><output id="expression-value">50%</output></label></div>
   <div class="setting-row"><div><strong>Compute backend</strong><small id="gpu-note">Checking device…</small></div><select id="backend" aria-label="Compute backend"><option value="auto">Auto</option><option value="webgpu">WebGPU</option><option value="wasm">WASM</option></select></div>
   <div id="download-budget" class="helper" role="status"></div>
+  <details id="model-files"><summary>Model files on this device</summary>
+    <p class="helper">Weights stored by this browser for Relay. Includes the default host and current mirror. Temporary files last only for this visit.</p>
+    <div id="file-list" class="helper"></div>
+  </details>
   <details><summary>Translation comparison</summary><label>Text to translate<textarea id="test-text" rows="3" placeholder="Enter a source-language sentence"></textarea></label><div class="test-actions"><button class="text-btn" id="test-translation">Translate text</button><small id="test-time"></small></div><div id="test-result" class="test-result" aria-live="polite"></div></details>
   <details><summary>Advanced model hosting</summary><label>Model mirror (optional)<input id="model-host" type="url" placeholder="https://your-model-host/models/"></label><p class="helper">By default, Relay downloads models from Hugging Face. For a self-hosted mirror, use the folder layout in the README.</p></details>
 </section>

@@ -1,4 +1,4 @@
-import {modelStore,ASR_CACHE,whisperId} from '../public/vendor/model-store.js';
+import {modelStore,ASR_CACHE,whisperId,modelDownloader} from '../public/vendor/model-store.js';
 import {env,pipeline} from '@huggingface/transformers';
 import {translationRoute,language} from './core.js';
 env.allowLocalModels=false;env.useBrowserCache=false;
@@ -12,11 +12,22 @@ let asr=null, translators=new Map(), options=null, actualBackend='wasm';
 async function setup(config){
   env.useCustomCache=true;
   let stageName='';
-  env.customCache=modelStore(ASR_CACHE,(action,url,detail,blob)=>{
+  const report=(action,url,detail,blob)=>{
     postMessage({type:'progress',action,detail,blob,url,stage:stageName,file:url.split('/').pop()});
-  },config.session);
+  };
+  env.customCache=modelStore(ASR_CACHE,report,config.session);
+  // Transformers.js calls fetch directly on cache misses. Scope retries to
+  // model URLs in this worker, leaving ONNX Runtime and WASM requests alone.
+  const nativeFetch=self.fetch.bind(self);
+  const download=modelDownloader(nativeFetch,report);
+  const host=(config.modelHost||'https://huggingface.co').replace(/\/?$/,'/');
+  self.fetch=(url,options)=>typeof url==='string'&&url.startsWith(host)&&/\.(onnx|json|txt|model|spm)$/.test(url)
+    ?download(url,options):nativeFetch(url,options);
   if(config.modelHost){env.remoteHost=config.modelHost.replace(/\/?$/,'/');env.remotePathTemplate='{model}/';}
   actualBackend=config.backend;
+  // Quantized Marian produced repetitive output on a WebGPU adapter even
+  // after successful initialization. Respect explicit backend choices.
+  if(actualBackend==='auto'&&config.mtModel==='marian'&&config.mtDtype==='q8'&&config.asrDtype==='q8')actualBackend='wasm';
   if(actualBackend!=='wasm'){
     let adapter;
     try{adapter=await navigator.gpu?.requestAdapter()}catch{}
@@ -28,7 +39,11 @@ async function setup(config){
     postMessage({type:'progress',stage,action:'init'});
     // Without a progress_callback Transformers.js uses native arrayBuffer().
     // Its chunk reader reallocates on every chunk if Content-Length is absent.
-    try{return await pipeline(task,id,{device:actualBackend,dtype})}
+    try{
+      const model=await pipeline(task,id,{device:actualBackend,dtype});
+      postMessage({type:'progress',stage,action:'initialized'});
+      return model;
+    }
     catch(e){throw new Error(stage+' could not load ('+actualBackend+', '+dtype+'): '+e.message)}
   };
   if(actualBackend==='wasm'&&(config.asrDtype==='fp16'||config.mtDtype==='fp16'))throw new Error('FP16 requires WebGPU for this prototype. Choose INT8 or WebGPU.');
