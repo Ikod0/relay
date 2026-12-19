@@ -1,47 +1,75 @@
+import {makeWheel,flag} from './wheels.js';
 import {packWeights,unpackWeights} from './weight-pack.js';
 import {inspectWeights,weightFiles,modelStore} from '../public/vendor/model-store.js';
-import {LANGS,language,Segmenter,resample,concat,prosody,chooseReference,translationRoute} from './core.js';
+import {language,Segmenter,resample,concat,prosody,chooseReference,translationRoute} from './core.js';
 import {InferenceClient,PocketClient} from './workers.js';
 
 const $=id=>document.getElementById(id);
-const ui={mic:$('mic'),status:$('status'),dot:$('session-dot'),clock:$('clock'),source:$('source-picker'),target:$('target-picker'),swap:$('swap'),prepare:$('prepare'),progress:$('progress'),progressBox:$('progress-box'),progressText:$('progress-text'),progressNum:$('progress-num'),alert:$('alert'),original:$('original'),translated:$('translated'),voice:$('voice-mode'),consent:$('consent'),consentRow:$('consent-row'),expr:$('expression'),exprRow:$('expression-row'),latency:$('latency'),rtf:$('rtf'),queue:$('queue'),wave:$('wave')};
+const ui={mic:$('mic'),status:$('status'),dialog:$('settings-dialog'),source:$('source-picker'),target:$('target-picker'),swap:$('swap'),prepare:$('prepare'),progress:$('progress'),progressBox:$('progress-box'),progressText:$('progress-text'),progressNum:$('progress-num'),alert:$('alert'),original:$('original'),translated:$('translated'),voice:$('voice-mode'),expr:$('expression'),exprRow:$('expression-row'),latency:$('latency'),rtf:$('rtf'),queue:$('queue'),wave:$('wave')};
 let source='fr',target='en',selectedSig='',ready=false,loading=false,recording=false,draining=false,epoch=0,cleaning=false;
 let inference,pocket,ctx,stream,worklet,mediaSource,segmenter,rate=48000,referenceParts=[],referenceSeconds=0,referenceReady=false,referenceEncoded=false,lastRef=0;
-let captureStarted=0,clockTimer,jobQueue=[],synthQueue=[],inferBusy=false,synthBusy=false,playCursor=0,sources=new Set(),sessionConfig,benchmark=[],lastLevel=0,lastFrame=new Float32Array(2),lastFrameTime=0;
-let selectedWheels = new Map(), wheelLock=false;
-const startIcon=()=>{ui.mic.classList.toggle('recording',recording);ui.mic.setAttribute('aria-label',recording?'Stop translation':draining?'Cancel remaining translation':'Start translation');$('mic-caption').textContent=recording?'Tap to stop':draining?'Tap to cancel':loading?'Loading models…':'Tap to start'};
-function setStatus(text,kind=''){ui.status.textContent=text;ui.dot.className='status-dot'+(kind?' '+kind:'')}
-function showError(message){ui.alert.textContent=message;ui.alert.hidden=false;setStatus('Attention needed','error')}
-function clearError(){ui.alert.hidden=true}
-function setProgress(text,p){ui.progressBox.hidden=false;ui.progressText.textContent=text;ui.progressNum.textContent=Number.isFinite(p)?Math.round(p)+'%':'';if(Number.isFinite(p))ui.progress.value=p;else ui.progress.removeAttribute('value')}
-function hideProgress(){ui.progressBox.hidden=true}
+let jobQueue=[],synthQueue=[],inferBusy=false,synthBusy=false,playCursor=0,sources=new Set(),sessionConfig,benchmark=[],lastFrame=new Float32Array(2),lastFrameTime=0;
+function startIcon(){
+  ui.mic.classList.toggle('recording',recording);
+  ui.mic.classList.toggle('finishing',draining);
+  ui.mic.setAttribute('aria-label',recording?'Stop translation':draining?'Cancel remaining translation':'Start translation');
+  requestWave();
+}
+function setStatus(text){ui.status.textContent=text}
+function showError(message){
+  const alert=ui.dialog.open?$('settings-alert'):ui.alert;
+  alert.textContent=message;
+  alert.hidden=false;
+  setStatus('Attention needed');
+  if(ui.dialog.open)ui.dialog.scrollTop=0;
+}
+function clearError(){ui.alert.hidden=true;$('settings-alert').hidden=true}
+function setProgress(text,p){
+  $('wave-area').hidden=true;
+  ui.progressBox.hidden=false;
+  ui.progressText.textContent=text;
+  ui.progressNum.textContent=Number.isFinite(p)?Math.round(p)+'%':'';
+  if(Number.isFinite(p))ui.progress.value=p;
+  else ui.progress.removeAttribute('value');
+}
+function hideProgress(){
+  ui.progressBox.hidden=true;
+  $('wave-area').hidden=false;
+  requestWave();
+}
+$('settings-open').onclick=()=>{
+  ui.dialog.showModal();
+  ui.dialog.scrollTop=0;
+};
+$('settings-close').onclick=()=>ui.dialog.close();
+ui.dialog.addEventListener('click',e=>{
+  if(e.target!==ui.dialog)return;
+  const r=ui.dialog.getBoundingClientRect();
+  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)ui.dialog.close();
+});
 function lockControls(lock){
-  for(const id of ['asr-dtype','mt-model','mt-dtype','voice-mode','consent','expression','backend','model-host','swap','prepare','open-pack','save-pack','test-translation','test-text'])$(id).disabled=lock;
+  for(const id of ['asr-dtype','mt-model','mt-dtype','voice-mode','expression','backend','model-host','swap','prepare','open-pack','save-pack','test-translation','test-text'])$(id).disabled=lock;
   ui.source.setAttribute('aria-disabled',String(lock));ui.target.setAttribute('aria-disabled',String(lock));ui.source.style.pointerEvents=lock?'none':'';ui.target.style.pointerEvents=lock?'none':'';
 }
 function settings(){return {source,target,asrDtype:$('asr-dtype').value,mtDtype:$('mt-dtype').value,mtModel:$('mt-model').value,voiceMode:ui.voice.value,expression:Number(ui.expr.value),backend:$('backend').value,modelHost:$('model-host').value.trim()}}
 const signature=c=>JSON.stringify({...c,expression:0});
-function setWheel(id,value,move=true){
-  const el=id==='source'?ui.source:ui.target;
-  const index=LANGS.findIndex(x=>x.id===value);selectedWheels.set(id,index);
-  el.querySelectorAll('button').forEach((b,i)=>{b.classList.toggle('selected',i===index+3);b.setAttribute('aria-selected',String(i===index+3))});
-  el.setAttribute('aria-activedescendant',id+'-'+value);
-  if(move)el.scrollTop=(index+3)*48;
-}
+const moveSource=makeWheel(ui.source,'source',value=>setLang('source',value));
+const moveTarget=makeWheel(ui.target,'target',value=>setLang('target',value));
 function setLang(id,value){
-  if(loading||recording||draining){setWheel(id,id==='source'?source:target);return}
-  if(id==='source'){if(value===target)target=source;source=value}else{if(value===source)source=target;target=value}
-  wheelLock=true;setWheel('source',source);setWheel('target',target);requestAnimationFrame(()=>{wheelLock=false});updateLabels();invalidateIfChanged();
-}
-function createWheel(id,el){
-  for(let cycle=0;cycle<3;cycle++)for(const l of LANGS){const b=document.createElement('button');b.type='button';b.id=id+'-'+l.id+(cycle===1?'':'-'+cycle);if(cycle!==1)b.setAttribute('aria-hidden','true');b.className='wheel-option';b.setAttribute('role','option');b.tabIndex=-1;b.innerHTML='<span class="flag" aria-hidden="true">'+l.flag+'</span><span>'+l.name+'</span>';b.addEventListener('click',()=>setLang(id,l.id));el.append(b)}
-  let timer;
-  el.addEventListener('scroll',()=>{if(wheelLock||loading||recording||draining)return;clearTimeout(timer);timer=setTimeout(()=>{if(wheelLock)return;const raw=Math.max(0,Math.min(8,Math.round(el.scrollTop/48))),idx=raw%3;if(selectedWheels.get(id)!==idx||raw<3||raw>5)setLang(id,LANGS[idx].id)},120)},{passive:true});
-  el.addEventListener('keydown',e=>{if(['ArrowUp','ArrowDown','Home','End'].includes(e.key)){e.preventDefault();let i=selectedWheels.get(id);i=e.key==='Home'?0:e.key==='End'?2:(i+(e.key==='ArrowDown'?1:-1)+3)%3;setLang(id,LANGS[i].id)}});
+  if(ui.swap.disabled)return;
+  if(id==='source'){
+    if(value===target)target=source;
+    source=value;
+  }else{
+    if(value===source)source=target;
+    target=value;
+  }
+  moveSource(source);moveTarget(target);
+  updateLabels();invalidateIfChanged();
 }
 function updateLabels(){
   updateBudget();
-  $('source-flag').textContent=language(source).flag;$('target-flag').textContent=language(target).flag;$('source-title').textContent=language(source).name;$('target-title').textContent=language(target).name;
+  $('source-flag').innerHTML=flag(source);$('target-flag').innerHTML=flag(target);$('source-title').textContent=language(source).name;$('target-title').textContent=language(target).name;
   $('mt-note').textContent=$('mt-model').value==='marian'?(translationRoute('marian',source,target).length===2?'Via English · two models':'Direct · pair-specific'):'Direct · all languages';
 }
 const prefKey='relay.preferences.v1';
@@ -49,7 +77,7 @@ const prefFields={'asr-dtype':'asrDtype','mt-dtype':'mtDtype','mt-model':'mtMode
 function savePreferences(){
   const c=settings(),prefs={source,target};
   for(const key of Object.values(prefFields))prefs[key]=c[key];
-  // Do not save URLs with credentials or tokens, voice consent or speech.
+  // Do not save URLs with credentials or tokens or speech.
   try{
     const url=new URL(c.modelHost);
     if(url.protocol==='https:'&&!url.username&&!url.password&&!url.search&&!url.hash)prefs.modelHost=c.modelHost;
@@ -156,23 +184,26 @@ function storageProgress({stage='Pocket TTS',action,file,detail,url,blob}){
     return;
   }
   const label={init:'Preparing',download:'Downloading',local:'Reading from device',saving:'Saving to device'}[action]||'Preparing';
-  if(action!=='init'&&!storageWarning)storageLine.textContent=label+' · '+stage;
-  setProgress(label+' · '+stage+(file?' · '+file:''));
+
+  const name=stage.startsWith('opus-mt-')?'MarianMT':stage.startsWith('nllb-')?'NLLB':stage;
+  const part=file?.replace(/(_quantized|_fp16|_int8)?\.onnx$/,'').replace(/_model(_merged)?$/,'').replaceAll('_',' ');
+  setProgress(label+' · '+name+(part?' · '+part:''));
 }
 function updateVoice(){
-  const p=ui.voice.value==='pocket';ui.consentRow.hidden=!p;ui.exprRow.hidden=!p;
+  const p=ui.voice.value==='pocket';ui.exprRow.hidden=!p;
   $('voice-note').textContent=p?'Pocket TTS · zero-shot, INT8':ui.voice.value==='system'?'Local device voice · no cloning':'No audio output';
 }
 function invalidateIfChanged(){savePreferences();for(const key of session.keys())if(!currentWeights().some(([,url])=>url===key))session.delete(key);if(!loading&&!recording&&!draining&&ready&&selectedSig!==signature(settings())){disposeModels();setStatus('Models need to reload')}}
 function disposeModels(){ready=false;selectedSig='';inference?.close();pocket?.close();inference=null;pocket=null;$('prepare').textContent='Load models'}
-function updateClock(){let t=recording?Math.floor((performance.now()-captureStarted)/1000):0;ui.clock.textContent=String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0')}
-function append(el,text){if(!text)return;if(el.classList.contains('empty')){el.textContent='';el.classList.remove('empty')}el.textContent+=(el.textContent?'\n':'')+text;el.scrollTop=el.scrollHeight}
-function clearText(){ui.original.textContent='Start speaking to see your words here.';ui.translated.textContent='Your translation will appear here.';ui.original.classList.add('empty');ui.translated.classList.add('empty')}
+function append(el,text){if(!text)return;$('clear').disabled=false;if(el.classList.contains('empty')){el.textContent='';el.classList.remove('empty')}el.textContent+=(el.textContent?'\n':'')+text;el.scrollTop=el.scrollHeight}
+function clearText(){$('clear').disabled=true;ui.original.textContent='Your speech will appear here.';ui.translated.textContent='Your translation will appear here.';ui.original.classList.add('empty');ui.translated.classList.add('empty')}
 async function loadModels(){
   const config=settings(),sig=signature(config);
   if(ready&&selectedSig===sig)return true;
   if(loading)return false;
-  savePreferences();storageWarning=false;storageLine.textContent='Checking saved files…';
+  if(ui.dialog.open)ui.dialog.close();
+  $('settings-open').disabled=true;
+  savePreferences();storageWarning=false;storageLine.textContent='';
   // Ask for eviction protection on an explicit load only. A refusal still allows best-effort storage.
   try{navigator.storage?.persist?.().catch(()=>{})}catch{}
   disposeModels();clearError();loading=true;lockControls(true);ui.mic.disabled=true;setStatus('Preparing local models','busy');setProgress('Checking saved files…');startIcon();
@@ -188,7 +219,7 @@ async function loadModels(){
     }
     selectedSig=sig;ready=true;setStatus('Models ready');$('prepare').textContent='Models loaded';hideProgress();return true;
   }catch(e){disposeModels();showError((e.message||String(e))+'\nTry INT8, WASM or MarianMT on lower-memory devices.');hideProgress();return false}
-  finally{loading=false;ui.mic.disabled=false;lockControls(false);startIcon();updateBudget()}
+  finally{loading=false;$('settings-open').disabled=false;ui.mic.disabled=false;lockControls(false);startIcon();updateBudget()}
 }
 async function ensureAudio(){
   if(!ctx||ctx.state==='closed')ctx=new (window.AudioContext||window.webkitAudioContext)();
@@ -198,7 +229,6 @@ async function ensureAudio(){
 async function start(){
   if(recording||loading||draining||cleaning)return;
   clearError();
-  if(ui.voice.value==='pocket'&&!ui.consent.checked){showError('Confirm permission to clone the speaker’s voice before starting.');ui.consent.focus();return}
   const myEpoch=++epoch;
   try{
     if(!navigator.mediaDevices?.getUserMedia)throw Error('Microphone access requires HTTPS or localhost.');
@@ -209,15 +239,15 @@ async function start(){
     stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:false},video:false});
     if(epoch!==myEpoch){stream.getTracks().forEach(t=>t.stop());return}
     await ctx.audioWorklet.addModule(new URL('capture.worklet.js',new URL(import.meta.env.BASE_URL,location.href)));
-    rate=ctx.sampleRate;segmenter=new Segmenter(rate);referenceParts=[];referenceSeconds=0;referenceReady=sessionConfig.voiceMode!=='pocket';referenceEncoded=false;lastRef=0;jobQueue=[];synthQueue=[];inferBusy=false;synthBusy=false;playCursor=ctx.currentTime;captureStarted=performance.now();
+    rate=ctx.sampleRate;segmenter=new Segmenter(rate);referenceParts=[];referenceSeconds=0;referenceReady=sessionConfig.voiceMode!=='pocket';referenceEncoded=false;lastRef=0;jobQueue=[];synthQueue=[];inferBusy=false;synthBusy=false;playCursor=ctx.currentTime;
     mediaSource=ctx.createMediaStreamSource(stream);worklet=new AudioWorkletNode(ctx,'capture',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
-    worklet.port.onmessage=e=>{if(!recording||epoch!==myEpoch)return;lastFrame=e.data;lastLevel=Math.min(1,Math.sqrt(lastFrame.reduce((n,x)=>n+x*x,0)/lastFrame.length)*9);lastFrameTime=performance.now();const seg=segmenter.push(lastFrame,lastFrameTime);if(seg)enqueue(seg)};
-    mediaSource.connect(worklet);worklet.connect(ctx.destination);recording=true;setStatus(referenceReady?'Listening…':'Listening · calibrating voice','active');$('mic-hint').textContent=referenceReady?'Speak naturally; translations play automatically.':'Speak naturally for about 3 seconds to learn your voice.';clockTimer=setInterval(updateClock,250);updateClock();startIcon();
+    worklet.port.onmessage=e=>{if(!recording||epoch!==myEpoch)return;lastFrame=e.data;lastFrameTime=performance.now();const seg=segmenter.push(lastFrame,lastFrameTime);if(seg)enqueue(seg)};
+    mediaSource.connect(worklet);worklet.connect(ctx.destination);recording=true;setStatus(referenceReady?'Listening…':'Listening · calibrating voice','active');startIcon();
   }catch(e){stopCapture();disposeModels();showError(e.message||String(e))}
   finally{ui.mic.disabled=false;if(!recording&&!draining)lockControls(false)}
 }
 function enqueue(seg){
-  if(sessionConfig.voiceMode==='pocket'&&!referenceReady){referenceParts.push(seg.audio);referenceSeconds+=seg.voiced;if(referenceSeconds>=2.8){referenceReady=true;$('mic-hint').textContent='Voice reference captured for this session.';setStatus('Listening · translating','active')}}
+  if(sessionConfig.voiceMode==='pocket'&&!referenceReady){referenceParts.push(seg.audio);referenceSeconds+=seg.voiced;if(referenceSeconds>=2.8){referenceReady=true;setStatus('Listening · translating','active')}}
   jobQueue.push(seg);updateQueue();
   if(jobQueue.length+synthQueue.length>8&&recording){stopCapture(true);showError('The device is falling behind. Recording stopped; remaining phrases will finish. Try MarianMT or device voice.');return}
   pumpInference();
@@ -225,11 +255,11 @@ function enqueue(seg){
 function updateQueue(){ui.queue.textContent=String(jobQueue.length+synthQueue.length+Number(inferBusy)+Number(synthBusy))}
 function stopCapture(drain=false){
   if(recording&&drain){recording=false;draining=true;const tail=segmenter?.flush(performance.now());if(tail)enqueue(tail)}else recording=false;
-  clearInterval(clockTimer);stream?.getTracks().forEach(t=>t.stop());stream=null;try{mediaSource?.disconnect();worklet?.disconnect();worklet?.port.close()}catch{}mediaSource=null;worklet=null;
+  stream?.getTracks().forEach(t=>t.stop());stream=null;try{mediaSource?.disconnect();worklet?.disconnect();worklet?.port.close()}catch{}mediaSource=null;worklet=null;
   if(drain){
-    draining=true;referenceReady=true;setStatus('Finishing translation…','busy');$('mic-hint').textContent='Finishing queued phrases. Tap again to cancel.';pumpInference();pumpSynthesis();maybeDone();
+    draining=true;referenceReady=true;setStatus('Finishing translation…','busy');pumpInference();pumpSynthesis();maybeDone();
   }else{
-    ++epoch;draining=false;jobQueue=[];synthQueue=[];inferBusy=false;synthBusy=false;referenceParts=[];referenceReady=false;referenceEncoded=false;clearPlayback();updateQueue();lockControls(false);$('mic-hint').textContent='Use headphones to avoid audio feedback.';
+    ++epoch;draining=false;jobQueue=[];synthQueue=[];inferBusy=false;synthBusy=false;referenceParts=[];referenceReady=false;referenceEncoded=false;clearPlayback();updateQueue();lockControls(false);
   }
   startIcon()
 }
@@ -240,7 +270,7 @@ function maybeDone(){
   draining=false;referenceParts=[];referenceReady=false;referenceEncoded=false;
   // Drop the mic-derived voice state once playback is complete.
   cleaning=true;ui.mic.disabled=true;
-  const finish=()=>{cleaning=false;ui.mic.disabled=false;lockControls(false);setStatus('Ready to translate');$('mic-hint').textContent='Use headphones to avoid audio feedback.';startIcon()};
+  const finish=()=>{cleaning=false;ui.mic.disabled=false;lockControls(false);setStatus('Translation stopped');startIcon()};
   if(pocket)pocket.call('clear_voice',{},'voice_cleared').catch(()=>disposeModels()).finally(finish);else finish();
 }
 async function pumpInference(){
@@ -308,26 +338,61 @@ async function pumpSynthesis(){
   }catch(e){if(run===epoch){abort();showError(e.message||String(e))}}
   finally{if(run===epoch){synthBusy=false;updateQueue();if(recording)setStatus('Listening…','active');maybeDone()}}
 }
+// Keep the idle signal still. Draw live amplitude only during capture.
+let scheduled=false;
+function requestWave(){
+  if(!scheduled){scheduled=true;requestAnimationFrame(renderWave)}
+}
 function renderWave(){
-  const canvas=ui.wave,box=canvas.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,2),w=Math.round(box.width*dpr),h=Math.round(box.height*dpr);
+  scheduled=false;
+  if(loading||document.hidden)return;
+  const canvas=ui.wave,box=canvas.getBoundingClientRect();
+  if(!box.width||!box.height)return;
+  const dpr=Math.min(devicePixelRatio||1,2);
+  const w=Math.round(box.width*dpr),h=Math.round(box.height*dpr);
   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
-  const c=canvas.getContext('2d');c.clearRect(0,0,w,h);const n=Math.max(18,Math.floor(w/(6*dpr))),step=w/n;let signal=recording&&performance.now()-lastFrameTime<250;
-  for(let i=0;i<n;i++){let energy=0;if(signal){const a=Math.floor(i*lastFrame.length/n),b=Math.floor((i+1)*lastFrame.length/n);for(let j=a;j<b;j++)energy=Math.max(energy,Math.abs(lastFrame[j]));energy=Math.min(1,energy*4)}
-    const height=signal?Math.max(3*dpr,energy*h*.9):3*dpr;
-    c.fillStyle=signal?'#79e3bc':'#4a7065';c.beginPath();c.roundRect(i*step+step*.23,(h-height)/2,step*.53,height,step*.26);c.fill();
+  const c=canvas.getContext('2d');
+  c.clearRect(0,0,w,h);
+  const gap=(ui.mic.offsetWidth/2+28)*dpr;
+  const span=w/2-gap;
+  const n=Math.max(7,Math.floor(span/((box.width>450?7.3:5.4)*dpr)));
+  const step=span/n,bar=step*.54;
+  const signal=recording&&performance.now()-lastFrameTime<250;
+  for(let side=0;side<2;side++)for(let i=0;i<n;i++){
+    const u=(i+.5)/n;
+    let amplitude=0;
+    if(signal){
+      const offset=side?n+i:n-1-i;
+      const a=Math.floor(offset*lastFrame.length/(2*n));
+      const b=Math.floor((offset+1)*lastFrame.length/(2*n));
+      for(let j=a;j<b;j++)amplitude=Math.max(amplitude,Math.abs(lastFrame[j]));
+      amplitude=Math.min(.98,Math.sqrt(amplitude)*2.1)*(.5+.5*Math.sin(Math.PI*u));
+    }else if(!recording){
+      const lobe=(center,width)=>Math.exp(-(((u-center)/width)**2));
+      const envelope=.62*lobe(.28,.136)+.34*lobe(.59,.12)+.1*lobe(.8,.09);
+      amplitude=envelope*(.72+.24*Math.cos(i*2.35+side)+.12*Math.sin(i*1.1));
+    }
+    const height=bar+amplitude*(h-bar),x=w/2+(side?1:-1)*(gap+span*u);
+    c.fillStyle='rgba(40,114,249,'+((signal?1:.86)*(.25+.75*(1-u*u)))+')';
+    c.beginPath();c.roundRect(x-bar/2,(h-height)/2,bar,height,bar/2);c.fill();
   }
-  requestAnimationFrame(renderWave)
+  if(recording)requestWave();
 }
 restorePreferences();
-createWheel('source',ui.source);createWheel('target',ui.target);wheelLock=true;setWheel('source',source);setWheel('target',target);requestAnimationFrame(()=>{wheelLock=false});updateLabels();updateVoice();renderWave();
-ui.swap.onclick=()=>{if(loading||recording||draining)return;const s=source;source=target;target=s;wheelLock=true;setWheel('source',source);setWheel('target',target);requestAnimationFrame(()=>{wheelLock=false});updateLabels();invalidateIfChanged()};
+moveSource(source,true);moveTarget(target,true);
+updateLabels();updateVoice();clearText();requestWave();
+new ResizeObserver(requestWave).observe(ui.wave);
+document.addEventListener('visibilitychange',requestWave);
+ui.swap.onclick=()=>setLang('source',target);
 for(const id of ['asr-dtype','mt-dtype','mt-model','backend','model-host','voice-mode'])$(id).addEventListener('change',()=>{clearError();updateLabels();updateVoice();invalidateIfChanged()});
 ui.expr.oninput=()=>$('expression-value').textContent=ui.expr.value+'%';
 ui.prepare.onclick=loadModels;
 $('test-translation').onclick=async()=>{
   const text=$('test-text').value.trim();if(!text){$('test-result').textContent='Enter a sentence first.';return}
   if(recording||draining||loading)return;
+  const scroll=ui.dialog.scrollTop;
   if(!await loadModels())return;
+  if(!ui.dialog.open){ui.dialog.showModal();ui.dialog.scrollTop=scroll}
   lockControls(true);ui.mic.disabled=true;
   try{
     const r=await inference.call('translate',{text});
@@ -346,5 +411,5 @@ $('export').onclick=()=>{
 (async()=>{try{const adapter=await navigator.gpu?.requestAdapter();$('gpu-note').textContent=adapter?'WebGPU available · Pocket TTS uses WASM':'WASM available · WebGPU unavailable'}catch{$('gpu-note').textContent='WASM available'}})();
 if('speechSynthesis' in window)speechSynthesis.getVoices();
 window.addEventListener('pagehide',()=>{stopCapture(false);disposeModels()});
-window.addEventListener('pageshow',e=>{if(e.persisted)updateBudget()});
+window.addEventListener('pageshow',e=>{if(e.persisted){updateBudget();requestWave()}});
 if('serviceWorker' in navigator&&import.meta.env.PROD)navigator.serviceWorker.register('./sw.js').catch(()=>{});

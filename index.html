@@ -1,51 +1,106 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#11181e"><meta name="description" content="Private live speech translation, on your device.">
-<title>Relay</title>
-<link rel="stylesheet" href="./src/style.css">
-<link rel="manifest" href="./manifest.webmanifest">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="Private live speech translation, on your device.">
+  <title>Relay</title>
+  <link rel="icon" href="./icon.png">
+  <link rel="stylesheet" href="./src/style.css">
+  <link rel="manifest" href="./manifest.webmanifest">
 </head>
 <body>
-<main class="shell">
-<header class="topbar"><div class="brand"><div class="brandmark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><div><h1>Relay</h1><p>Live voice translator</p></div></div><span class="privacy"><span class="dot"></span> On-device</span></header>
-<section class="panel languages" aria-label="Translation languages">
-  <div class="language"><label id="src-label">Speaking</label><div id="source-picker" class="wheel" role="listbox" aria-labelledby="src-label" tabindex="0"></div></div>
-  <button id="swap" class="swap icon-btn" aria-label="Swap languages" title="Swap languages"><span aria-hidden="true">⇄</span></button>
-  <div class="language"><label id="dst-label">Listening</label><div id="target-picker" class="wheel" role="listbox" aria-labelledby="dst-label" tabindex="0"></div></div>
-</section>
-<section class="panel studio">
-  <div class="studio-top"><div class="session-label"><span id="session-dot" class="status-dot"></span><span id="status">Ready to translate</span></div><span id="clock" class="mono">00:00</span></div>
-  <div class="wave-grid"><canvas id="wave" role="img" aria-label="Live microphone waveform"></canvas><div class="axis"></div></div>
-  <div class="mic-area"><button id="mic" aria-label="Start translation" class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 10v1.5a7 7 0 0 0 14 0V10M12 18.5V22M9 22h6"/></svg><span class="stop-square"></span></button><strong id="mic-caption">Tap to start</strong><small id="mic-hint">Use headphones to avoid audio feedback.</small></div>
-  <div id="progress-box" hidden><div class="progress-label"><span id="progress-text">Loading models…</span><span id="progress-num"></span></div><progress id="progress" max="100"></progress></div>
-  <div id="alert" class="alert" hidden role="alert"></div>
-</section>
-<section class="panel transcript">
-  <div class="section-title"><h2>Conversation</h2><button class="text-btn" id="clear" title="Clear transcript">Clear</button></div>
-  <div class="translation"><div class="text-label"><span id="source-flag"></span><span id="source-title">French</span><span class="muted">Original</span></div><div id="original" class="words empty" aria-live="polite">Start speaking to see your words here.</div></div>
-  <div class="translation target"><div class="text-label"><span id="target-flag"></span><span id="target-title">English</span><span class="muted">Translation</span></div><div id="translated" class="words empty" aria-live="polite">Your translation will appear here.</div></div>
-</section>
-<section class="panel settings">
-  <div class="section-title"><h2>Engine</h2><button id="prepare" class="text-btn">Load models</button></div>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brandmark" viewBox="0 0 40 40" aria-hidden="true">
+        <rect width="40" height="40" rx="12" fill="currentColor"/>
+        <path d="M8 18v5m6-11v16m6-20v24m6-19v13m6-9v5" stroke="white" stroke-width="3.3" stroke-linecap="round"/>
+      </svg>
+      <h1>Relay</h1>
+    </div>
+    <button class="icon-btn gear" id="settings-open" aria-label="Settings" aria-haspopup="dialog" aria-controls="settings-dialog" title="Settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.25 2h3.5l.65 2.45 2.16 1.24 2.53-.64 1.83 3.19-1.78 1.9v3.72l1.78 1.9-1.83 3.19-2.53-.64-2.16 1.24-.65 2.45h-3.5l-.65-2.45-2.16-1.24-2.53.64-1.83-3.19 1.78-1.9v-3.72l-1.78-1.9 1.83-3.19 2.53.64L9.6 4.45Z"/><circle cx="12" cy="12" r="3.4"/></svg>
+    </button>
+  </header>
+  <main class="shell">
+    <section class="languages" aria-label="Translation languages">
+      <div class="language">
+        <div id="src-label" class="picker-label">Speaking</div>
+        <div id="source-picker" class="wheel" role="listbox" aria-labelledby="src-label" tabindex="0"></div>
+      </div>
+      <button id="swap" class="icon-btn swap" aria-label="Swap languages" title="Swap languages">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h17l-4.5-4.5M21 16H4l4.5 4.5"/></svg>
+      </button>
+      <div class="language">
+        <div id="dst-label" class="picker-label">Listening</div>
+        <div id="target-picker" class="wheel" role="listbox" aria-labelledby="dst-label" tabindex="0"></div>
+      </div>
+    </section>
+    <section class="studio" aria-label="Voice translator">
+      <div class="audio-stage" id="audio-stage">
+        <div id="wave-area">
+          <canvas id="wave" role="img" aria-label="Microphone waveform"></canvas>
+          <button id="mic" aria-label="Start translation" class="mic">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="2" width="7" height="13" rx="3.5"/><path d="M5 10.5v1a7 7 0 0 0 14 0v-1M12 18.5V22M9 22h6"/></svg>
+            <span class="stop-square" aria-hidden="true"></span>
+          </button>
+        </div>
+        <div id="progress-box" hidden>
+          <div class="progress-label" role="status"><span id="progress-text"></span><span id="progress-num"></span></div>
+          <progress id="progress" max="100" aria-label="Preparing models"></progress>
+        </div>
+      </div>
+      <div id="status" class="sr-only" role="status"></div>
+      <div id="alert" class="alert" hidden role="alert"></div>
+      <section class="transcript" aria-labelledby="conversation-title">
+        <div class="section-title">
+          <h2 id="conversation-title">Conversation</h2>
+          <button class="clear" id="clear" title="Clear conversation">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5h17M9 6V3.5h6V6M6 7l1 13h10l1-13M10 10v6.5M14 10v6.5"/></svg>Clear
+          </button>
+        </div>
+        <div class="translation">
+          <div class="text-label"><span id="source-flag" aria-hidden="true"></span><span id="source-title">French</span><span class="caption">Original</span></div>
+          <div id="original" class="words empty" aria-live="polite">Your speech will appear here.</div>
+        </div>
+        <div class="translation target">
+          <div class="text-label"><span id="target-flag" aria-hidden="true"></span><span id="target-title">English</span><span class="caption">Translation</span></div>
+          <div id="translated" class="words empty" aria-live="polite">Your translation will appear here.</div>
+        </div>
+      </section>
+    </section>
+    <div class="privacy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14.5v2"/></svg>Audio stays on this device</div>
+  </main>
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <div class="dialog-header">
+      <h2 id="settings-title">Settings</h2>
+      <button id="settings-close" class="icon-btn" autofocus aria-label="Close settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+      </button>
+    </div>
+    <div class="dialog-content">
+      <div id="settings-alert" class="alert" role="alert" hidden></div>
+<section class="settings">
+  <div class="section-title"><h3>Engine</h3><button id="prepare" class="text-btn">Load models</button></div>
   <div class="setting-row"><div><strong>Speech recognition</strong><small>Whisper small · multilingual</small></div><select id="asr-dtype" aria-label="Whisper precision"><option value="q8">INT8</option><option value="fp16">FP16</option></select></div>
   <div class="setting-row"><div><strong>Translation</strong><small id="mt-note">Direct · all languages</small></div><select id="mt-model" aria-label="Translation model"><option value="nllb">NLLB 600M</option><option value="marian">MarianMT</option></select></div>
-  <div class="setting-row"><div><strong>Translation precision</strong><small>Compare quality and speed</small></div><select id="mt-dtype" aria-label="Translation precision"><option value="q8">INT8</option><option value="fp16">FP16</option></select></div>
+  <div class="setting-row"><div><strong>Translation precision</strong><small>Model precision</small></div><select id="mt-dtype" aria-label="Translation precision"><option value="q8">INT8</option><option value="fp16">FP16</option></select></div>
   <div class="setting-row"><div><strong>Output voice</strong><small id="voice-note">Pocket TTS · zero-shot, INT8</small></div><select id="voice-mode" aria-label="Output voice"><option value="pocket">Match my voice</option><option value="system">Device voice</option><option value="none">Captions only</option></select></div>
-  <label class="consent" id="consent-row"><input id="consent" type="checkbox"><span>I am the speaker, or have the speaker’s permission to use their voice.</span></label>
-  <div id="expression-row" class="setting-row expression"><div><strong>Voice expression</strong><small id="expression-note">Refresh reference with recent speech</small></div><label class="slider"><input id="expression" type="range" min="0" max="100" step="25" value="50" aria-label="Expression preservation"><output id="expression-value">50%</output></label></div>
+  <div id="expression-row" class="setting-row expression"><div><strong>Voice expression</strong><small id="expression-note">Match recent speech</small></div><label class="slider"><input id="expression" type="range" min="0" max="100" step="25" value="50" aria-label="Expression preservation"><output id="expression-value">50%</output></label></div>
   <div class="setting-row"><div><strong>Compute backend</strong><small id="gpu-note">Checking device…</small></div><select id="backend" aria-label="Compute backend"><option value="auto">Auto</option><option value="webgpu">WebGPU</option><option value="wasm">WASM</option></select></div>
   <div id="download-budget" class="helper" role="status"></div>
   <details><summary>Translation comparison</summary><label>Text to translate<textarea id="test-text" rows="3" placeholder="Enter a source-language sentence"></textarea></label><div class="test-actions"><button class="text-btn" id="test-translation">Translate text</button><small id="test-time"></small></div><div id="test-result" class="test-result" aria-live="polite"></div></details>
-  <details><summary>Advanced model hosting</summary><label>Model mirror (optional)<input id="model-host" type="url" placeholder="https://your-model-host/models/"></label><p class="helper">Default: model weights download from Hugging Face, then cache locally. A mirror must use the repository folder layout in the README. No audio is uploaded.</p></details>
+  <details><summary>Advanced model hosting</summary><label>Model mirror (optional)<input id="model-host" type="url" placeholder="https://your-model-host/models/"></label><p class="helper">By default, Relay downloads models from Hugging Face. For a self-hosted mirror, use the folder layout in the README.</p></details>
 </section>
+<h3 class="performance-title">Performance</h3>
 <section class="metrics" aria-label="Performance">
   <div><small>Last delay</small><strong id="latency">—</strong><span>first audio</span></div>
   <div><small>Processing</small><strong id="rtf">—</strong><span>ASR + MT RTF</span></div>
   <div><small>Queue</small><strong id="queue">0</strong><span>phrases</span></div>
 </section>
-<footer><span>Audio stays on this device.</span><button id="export" class="text-btn">Export benchmark</button></footer>
-</main>
-<script type="module" src="./src/main.js"></script>
+<footer><span>Timings only, no audio or text</span><button id="export" class="text-btn">Export benchmark</button></footer>
+    </div>
+  </dialog>
+  <script type="module" src="./src/main.js"></script>
 </body></html>

@@ -14,14 +14,20 @@ with sync_playwright() as p:
     assert page.locator("#target-fr").get_attribute("aria-selected")=="true"
     page.locator("#target-it").click()
     assert page.locator("#target-it").get_attribute("aria-selected")=="true"
+    assert page.locator("#settings-dialog").is_hidden()
+    assert page.locator('input[type="checkbox"]').count()==0
+    page.locator("#settings-open").click()
+    assert page.locator("#settings-dialog").is_visible()
     page.locator("#mt-model").select_option("marian")
     assert "Direct" in page.locator("#mt-note").inner_text()
+    page.keyboard.press("Escape")
     page.locator("#source-fr").click()
+    page.locator("#settings-open").click()
     assert "Via English" in page.locator("#mt-note").inner_text()
-    page.locator("#mic").click()
-    assert "Confirm permission" in page.locator("#alert").inner_text()
     page.locator("#voice-mode").select_option("none")
-    assert not page.locator("#consent-row").is_visible()
+    assert not page.locator("#expression-row").is_visible()
+    page.locator("#settings-close").click()
+    assert page.locator("#source-picker").bounding_box()["height"] < 3*page.locator("#source-fr").bounding_box()["height"]
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     assert not errors,errors
     print("Mobile UI smoke test passed")
