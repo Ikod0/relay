@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {modelStore,weightFiles,inspectWeights,ASR_CACHE,VOICE_CACHE} from '../public/vendor/model-store.js';
 import {translationRoute,language} from '../src/core.js';
 
-const config={asrDtype:'q8',mtDtype:'q8',voiceMode:'pocket'};
+const config={modelHost:'',asrDtype:'q8',mtDtype:'q8',voiceMode:'pocket'};
 const files=weightFiles(config,translationRoute('nllb','fr','en'),language('en').pocket);
 const url=files[0][1];
 
