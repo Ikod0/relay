@@ -1,4 +1,4 @@
-import {modelStore, VOICE_CACHE, VOICE_FILES, POCKET_ROOT} from './model-store.js';
+import {modelStore, VOICE_CACHE, VOICE_FILES, POCKET_ROOT} from './model-store.js?v=3';
 // Adapted from KevinAHM/pocket-tts-web (Apache-2.0). Changes: configurable asset host, custom-mic-only voice, French bundle, caching, load requested language. See CODE-LICENSE.
 // Pocket TTS ONNX Web Worker
 console.log("Pocket TTS Worker Starting...");
@@ -539,9 +539,10 @@ async function loadOrt() {
     precomputeFlowBuffers();
 }
 
-const voiceStore = modelStore(VOICE_CACHE, (action,url,detail) => {
-    postMessage({type:'storage', action, detail, file:url.split('/').pop()});
-});
+const localWeights = new Map();
+const voiceStore = modelStore(VOICE_CACHE, (action,url,detail,blob) => {
+    postMessage({type:'storage', action, detail, blob, url, file:url.split('/').pop()});
+}, localWeights);
 const cachedFetch = url => voiceStore.fetchFile(url);
 async function createCachedSession(url, options) {
     postMessage({type:"status", status:"Loading " + url.split("/").pop(), state:"loading"});
@@ -654,6 +655,7 @@ self.onmessage = async (e) => {
 
     try {
         if (type === "load") {
+            for(const [url,file] of data?.session || [])localWeights.set(url,file);
             if (data?.modelRoot) modelRoot = data.modelRoot.replace(/\/?$/, "/");
             await loadBundle(data?.language || DEFAULT_LANGUAGE, { initialLoad: true });
             return;

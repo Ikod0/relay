@@ -53,10 +53,12 @@ async function databaseFile(url, blob) {
   } finally { db.close(); }
 }
 
-export function modelStore(name, notify = () => {}) {
+export function modelStore(name, notify = () => {}, session = new Map()) {
   let openError;
   const storage = (async () => { try { return await caches.open(name); } catch (e) { openError=e.name;return null; } })();
   async function lookup(url) {
+    const local=session.get(url);
+    if(local?.size)return new Response(local,{headers:{'Content-Length':String(local.size)}});
     try {
       const hit = await (await storage)?.match(url, {ignoreVary:true});
       if (hit?.status === 200) return hit;
@@ -90,7 +92,7 @@ export function modelStore(name, notify = () => {}) {
       return true;
     } catch (e) {
       failures.push('Database: '+e.name);
-      notify('warning',url,failures.join(' · '));
+      notify('warning',url,failures.join(' · '),url.endsWith('.onnx')?blob:undefined);
       return false;
     }
   }
