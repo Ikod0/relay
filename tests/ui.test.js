@@ -33,7 +33,7 @@ function browserChecks(){
     check(innerWidth===Number(location.search.slice(1)),'viewport');
     check(fits(),'horizontal overflow');
     const build=el('build-number');
-    check(/^v\d+\.\d+\.\d+/.test(build.textContent)&&build.getBoundingClientRect().left===0,'build number');
+    check(/^v\d+\.\d+\.\d+/.test(build.textContent)&&build.getBoundingClientRect().right===document.documentElement.clientWidth,'build number at right');
     build.click();build.click();
     check(el('developer-options').hidden,'double tap stays off');
     build.click();

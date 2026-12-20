@@ -17,16 +17,43 @@ export function resample(a,from,to){
     else {const j=Math.floor(lo),f=lo-j;out[i]=(a[j]||0)*(1-f)+(a[Math.min(j+1,a.length-1)]||0)*f}
   }return out
 }
+// Apply bounded gain to the recognition copy only. Keep the original dynamics
+// for speaker matching, expression analysis and the waveform.
+export function recognitionAudio(audio,rate){
+  const pcm=resample(audio,rate,16000);
+  let peak=0;
+  for(const sample of pcm)peak=Math.max(peak,Math.abs(sample));
+  if(peak){
+    const gain=Math.min(16,.06/rms(pcm),.95/peak);
+    if(gain>1)for(let i=0;i<pcm.length;i++)pcm[i]*=gain;
+  }
+  return pcm;
+}
+
 // Silence-delimited phrases, with bounded duration; small pre-roll retains initial phonemes.
 export class Segmenter {
-  constructor(rate,{min=.65,max=3.1,silence=.34,threshold=.012}={}){Object.assign(this,{rate,min,max,silence,threshold});this.reset()}
-  reset(){this.pre=[];this.parts=[];this.speech=0;this.quiet=0;this.total=0;this.active=false;this.noise=.002}
+  constructor(rate,{min=.65,max=6,silence=.4,threshold=.004}={}){Object.assign(this,{rate,min,max,silence,threshold});this.reset()}
+  reset(){this.pre=[];this.parts=[];this.speech=0;this.quiet=0;this.total=0;this.active=false;this.noise=.001;this.levels=[]}
   push(frame,time){
-    const sec=frame.length/this.rate,level=rms(frame),voice=level>Math.max(this.threshold,this.noise*3);
-    if(!this.active&&!voice){this.noise=.98*this.noise+.02*Math.min(level,.02);this.pre.push(frame);while(this.pre.length>6)this.pre.shift();return null}
+    // Keep quieter syllables once a phrase has started.
+    const sec=frame.length/this.rate,level=rms(frame);
+    // Learn steady low-level background hum, even when it exceeds the
+    // initial gate. A half-second of 20 ms frames must be nearly uniform.
+    this.levels.push(level);
+    if(this.levels.length>25)this.levels.shift();
+    if(this.levels.length===25&&level<.02&&Math.max(...this.levels)<1.4*Math.min(...this.levels)){
+      this.noise=level;
+      if(this.active&&this.speech<=.5){this.reset();this.noise=level;return null}
+    }
+    const gate=this.active?Math.max(this.threshold*.5,this.noise*1.7):Math.max(this.threshold,this.noise*2.7);
+    const voice=level>gate;
+    if(!this.active&&!voice){this.noise=.98*this.noise+.02*Math.min(level,.02);this.pre.push(frame);while(this.pre.length>10)this.pre.shift();return null}
     if(!this.active){this.parts=[...this.pre];this.total=this.pre.reduce((a,f)=>a+f.length,0)/this.rate;this.pre=[];this.active=true;this.started=time-this.total*1000}
     this.parts.push(frame);this.total+=sec;this.speech+=voice?sec:0;this.quiet=voice?0:this.quiet+sec;
-    if(this.total>=this.max||(this.quiet>=this.silence&&this.total>=this.min)) return this.flush(time);
+    // Prefer a nearby pause before the hard limit. Avoid sending a lone
+    // greeting to the recognizer when the speaker is still forming a sentence.
+    const pause=this.total>=this.max-.8 ? .16 : this.speech<.65 ? this.silence+.16 : this.silence;
+    if(this.total>=this.max||(this.quiet>=pause&&this.total>=this.min))return this.flush(time);
     return null;
   }
   flush(time){

@@ -29,7 +29,7 @@ To strictly self-host weights as well:
 The mirror helper supports `--marian-only` and `--no-pocket` to save disk space. Keep model licenses and attribution with mirrored weights.
 
 ## Controls
-- The lower-left build label shows the package version and GitHub Actions run number. Tap it three times within 1.5 seconds to toggle developer diagnostics in Settings. The choice stays on this device.
+- The lower-right build label shows the package version and GitHub Actions run number. Tap it three times within 1.5 seconds to toggle developer diagnostics in Settings. The choice stays on this device.
 - In the home-screen app, use **Settings → Check access** to test microphone permission without loading models. Relay releases the test stream immediately.
 - Use **Save on device** in Settings while online to prepare the current selection. The button changes with setup progress. **Request persistent storage** appears if storage protection is available but has not been granted. Browsers can refuse. Clearing site data removes saved files. Open and save a previously exported pack in the installed app if it uses separate storage. Verify the selected files in **Model files on this device** before going offline.
 - Swipe/scroll either language wheel, or click a flag; use arrows on a focused wheel. Equal selections swap automatically.
@@ -46,7 +46,7 @@ The mirror helper supports `--marian-only` and `--no-pocket` to save disk space.
 | Stage | Choice |
 |---|---|
 | Capture | AudioWorklet, mono PCM 20 ms frames, native echo cancellation |
-| Segmentation | energy VAD, 0.34 s silence endpoint, maximum ~3.1 s |
+| Segmentation | Adaptive energy gate with 200 ms pre-roll, normally 400 ms pause, maximum ~6 s. Only the recognition copy receives bounded gain. |
 | ASR | Multilingual Whisper Tiny, Base (default) or Small, INT8/fp16, WebGPU or WASM |
 | Translation | `Xenova/nllb-200-distilled-600M` (direct six directions), or `Xenova/opus-mt-{en-fr,fr-en,en-it,it-en}` |
 | Marian FR ↔ IT | Two verified English-pivot models, explicitly indicated in UI |
@@ -85,7 +85,7 @@ The export contains phrase-start to first scheduled audio (or captions, if selec
 Only clone voices with informed permission. This prototype does not implement a synthetic-audio watermark or authentication of speaker identity.
 
 ## Verification
-- `npm test`: five unit tests for pair routing, resampling, segmentation, bounded chunking, and prosody.
+- `npm test` covers routing, quiet speech, gain limits, segmentation, prosody, model storage and browser behavior.
 - `npm run build`: Vite production build succeeded with local runtime assets.
 - Optional browser UI smoke test: install Python Playwright, then `python -m playwright install chromium`. Serve the production build on localhost:4173, and run `python tests/browser-smoke.py`. Set `CHROMIUM_PATH` if you have a separate Chromium binary. Mobile-sized UI test passed in a headless Chromium session.
 - A real local single-thread WASM model test loaded INT8 Whisper small and FR→EN MarianMT, then translated “Bonjour, je voudrais aller à Rome demain matin.” into “Hello, I'd like to go to Rome tomorrow morning.” The measured MT execution was 712 ms on the test executor; actual device performance varies. Transformers.js warned that its Marian tokenizer approximation may reduce translation accuracy.

@@ -1,7 +1,7 @@
 import {makeWheel,flag} from './wheels.js';
 import {packWeights,unpackWeights} from './weight-pack.js';
 import {inspectWeights,weightFiles,modelStore,removeWeights,whisperModels} from '../public/vendor/model-store.js';
-import {LANGS,language,Segmenter,resample,concat,prosody,chooseReference,translationRoute} from './core.js';
+import {LANGS,language,Segmenter,resample,recognitionAudio,concat,prosody,chooseReference,translationRoute} from './core.js';
 import {InferenceClient,PocketClient} from './workers.js';
 
 const $=id=>document.getElementById(id);
@@ -484,7 +484,7 @@ async function pumpInference(){
   const run=epoch;inferBusy=true;updateQueue();
   try{
     while(jobQueue.length&&run===epoch){
-      const seg=jobQueue.shift();const pcm=resample(seg.audio,rate,16000);
+      const seg=jobQueue.shift();const pcm=recognitionAudio(seg.audio,rate);
       const result=await inference.call('process',{audio:pcm},[pcm.buffer]);if(run!==epoch)return;
       if(!result.text||!result.translation)continue;
       append(ui.original,result.text);append(ui.translated,result.translation);
