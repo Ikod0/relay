@@ -32,6 +32,14 @@ function browserChecks(){
   try {
     check(innerWidth===Number(location.search.slice(1)),'viewport');
     check(fits(),'horizontal overflow');
+    const build=el('build-number');
+    check(/^v\d+\.\d+\.\d+/.test(build.textContent)&&build.getBoundingClientRect().left===0,'build number');
+    build.click();build.click();
+    check(el('developer-options').hidden,'double tap stays off');
+    build.click();
+    check(!el('developer-options').hidden&&build.getAttribute('aria-pressed')==='true','dev mode on');
+    build.click();build.click();build.click();
+    check(el('developer-options').hidden&&build.getAttribute('aria-pressed')==='false','dev mode off');
     check(el('source-fr').ariaSelected==='true','initial language');
     check(el('mt-model').value==='marian','smaller default model');
     check(el('asr-model').value==='base'&&el('download-budget').textContent.includes('333 MB'),'lightweight defaults');
@@ -87,13 +95,14 @@ function startupChecks(){
     terminate(){this.closed=true}
   };
   window.AudioContext=class {state='running'};
-  let requests=0;
+  let requests=0,released=0;
   Object.defineProperty(navigator,'permissions',{value:{query:async()=>{
     if(mode==='denied')throw new TypeError('Unsupported permission');
     return {state:mode==='blocked'?'denied':'prompt'};
   }}});
   Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia(){
     requests++;
+    if(mode==='blocked')return Promise.resolve({getTracks:()=>[{stop(){released++}}]});
     if(mode==='denied')return Promise.reject(new DOMException('Permission denied','NotAllowedError'));
     return new Promise(()=>{});
   }}});
@@ -109,6 +118,10 @@ function startupChecks(){
         await settle();
         check(!requests&&!workers.length&&!el('mic').disabled&&!el('prepare').disabled,'blocked before download');
         check(el('alert').textContent.includes('Microphone access is blocked'),'blocked guidance');
+        el('settings-open').click();
+        el('check-mic').click();
+        await settle();
+        check(requests===1&&released===1&&!workers.length&&el('mic-state').textContent.includes('confirmed'),'direct mic check releases track');
       }else if(mode==='partial'){
         check(!workers.length&&el('download-budget').textContent.includes('7 of 9'),'partial cache');
       }else{

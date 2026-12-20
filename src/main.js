@@ -24,6 +24,33 @@ function showError(message){
   if(ui.dialog.open)ui.dialog.scrollTop=0;
 }
 function clearError(){ui.alert.hidden=true;$('settings-alert').hidden=true}
+const buildButton=$('build-number');
+let taps=0,firstTap=0;
+function setDevMode(enabled){
+  $('developer-options').hidden=!enabled;
+  buildButton.setAttribute('aria-pressed',String(enabled));
+  buildButton.textContent='v'+__RELAY_BUILD__+(enabled?' · Dev':'');
+  try{localStorage.setItem('relay.dev',String(enabled))}catch{}
+}
+let devMode=false;
+try{devMode=localStorage.getItem('relay.dev')==='true'}catch{}
+setDevMode(devMode);
+buildButton.onclick=()=>{
+  const now=performance.now();
+  if(!taps||now-firstTap>1500){firstTap=now;taps=0}
+  if(++taps===3){
+    taps=0;
+    setDevMode($('developer-options').hidden);
+    setStatus($('developer-options').hidden?'Developer mode off':'Developer mode on. Open Settings for diagnostics.');
+  }
+};
+function updateDiagnostics(){
+  const installed=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
+  const controlled=navigator.serviceWorker?.controller;
+  $('diagnostics').textContent='Build '+__RELAY_BUILD__+' · '+(installed?'Home screen':'Browser')+
+    ' · '+(controlled?'Service worker active':'No active service worker')+' · '+
+    (ready?'Models ready':preparation?'Preparing models':'Models idle');
+}
 let progressParts=new Map(),progressSteps=1;
 function setProgress(text){
   $('wave-area').hidden=true;
@@ -40,6 +67,7 @@ function hideProgress(){
   requestWave();
 }
 $('settings-open').onclick=()=>{
+  updateDiagnostics();
   ui.dialog.showModal();
   ui.dialog.scrollTop=0;
 };
@@ -50,6 +78,7 @@ ui.dialog.addEventListener('click',e=>{
   if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)ui.dialog.close();
 });
 function lockControls(lock){
+  $('check-mic').disabled=lock;
   for(const id of ['asr-model','asr-dtype','mt-model','mt-dtype','voice-mode','expression','backend','model-host','swap','prepare','open-pack','save-pack','clear-weights','lightweight','test-translation','test-text'])$(id).disabled=lock;
   ui.source.setAttribute('aria-disabled',String(lock));ui.target.setAttribute('aria-disabled',String(lock));ui.source.style.pointerEvents=lock?'none':'';ui.target.style.pointerEvents=lock?'none':'';
 }
@@ -231,17 +260,31 @@ async function updateBudget(warm=false){
       : complete
       ? 'All '+total+' weight files saved on this device · ≈ '+size
       : saved+' of '+total+' weight files saved · ≈ '+size+' total. Only missing files download.';
-    if(!ready&&!loading)ui.prepare.textContent=complete?'Load from device':(saved+temporary)?'Resume setup':'Load models';
+    if(!loading)ui.prepare.textContent=temporary?'Save on device':ready?'Models loaded':complete?'Load from device':(saved?'Resume setup':'Save on device');
     if(warm&&complete&&!document.hidden&&!ready&&!loading&&!recording&&!draining&&signature(c)===signature(settings())){
       // Only a full inventory qualifies. Leave controls available until a user joins.
       prepareModels(c).catch(()=>{}); // An explicit load retries and reports errors.
     }
     if(!storageWarning&&!loading){
-      const persistent=await navigator.storage?.persisted?.();
+      const persistent=await navigator.storage?.persisted?.().catch(()=>false);
       const estimate=await navigator.storage?.estimate?.().catch(()=>null);
       const free=estimate?.quota!=null?Math.max(0,estimate.quota-estimate.usage):null;
       const space=free==null?'':' Site storage available ≈ '+(free/1e9).toFixed(2)+' GB.';
-      if(id===checkId&&!storageWarning&&!loading)storageLine.textContent=(persistent?'Persistent storage enabled.':'Your browser may remove saved files if space runs low.')+space;
+      if(id===checkId&&!storageWarning&&!loading){
+        storageLine.textContent=(persistent?'Persistent storage enabled.':'Your browser may remove saved files if space runs low.')+space;
+        if(!persistent&&navigator.storage?.persist){
+          const button=document.createElement('button');
+          button.className='text-btn';button.textContent='Request persistent storage';
+          button.onclick=async()=>{
+            button.disabled=true;
+            const granted=await requestPersistence();
+            if(id!==checkId)return;
+            if(granted)updateBudget();
+            else button.replaceWith(' Storage protection was not granted. Keep a model pack as a backup.');
+          };
+          storageLine.append(' ',button);
+        }
+      }
     }
   }catch{
     if(id===checkId)$('download-budget').textContent='Selected weights ≈ '+size+' · Storage check unavailable.';
@@ -278,7 +321,7 @@ function invalidateIfChanged(){
     disposeModels();setStatus('Models need to reload');
   }
 }
-function disposeModels(){preparation=null;ready=false;selectedSig='';inference?.close();pocket?.close();inference=null;pocket=null;$('prepare').textContent='Load models'}
+function disposeModels(){preparation=null;ready=false;selectedSig='';inference?.close();pocket?.close();inference=null;pocket=null;$('prepare').textContent='Save on device'}
 function append(el,text){if(!text)return;$('clear').disabled=false;if(el.classList.contains('empty')){el.textContent='';el.classList.remove('empty')}el.textContent+=(el.textContent?'\n':'')+text;el.scrollTop=el.scrollHeight}
 function clearText(){$('clear').disabled=true;ui.original.textContent='Your speech will appear here.';ui.translated.textContent='Your translation will appear here.';ui.original.classList.add('empty');ui.translated.classList.add('empty')}
 function prepareModels(config){
@@ -309,6 +352,9 @@ function prepareModels(config){
   preparation=task;
   return task;
 }
+async function requestPersistence(){
+  try{return await navigator.storage?.persist?.()}catch{return false}
+}
 async function loadModels(){
   const config=settings();
   if(ready&&selectedSig===signature(config))return true;
@@ -316,7 +362,7 @@ async function loadModels(){
   if(ui.dialog.open)ui.dialog.close();
   $('settings-open').disabled=true;
   savePreferences();storageWarning=false;storageLine.textContent='';
-  try{navigator.storage?.persist?.().catch(()=>{})}catch{}
+  void requestPersistence();
   clearError();loading=true;lockControls(true);ui.mic.disabled=true;setStatus('Preparing local models');
   if(!preparation)progressParts.clear();
   setProgress(preparation?'Preparing saved models…':'Checking saved files…');startIcon();
@@ -351,6 +397,23 @@ function microphoneError(e){
   if(e.name==='NotReadableError')return 'The microphone is unavailable. Close other apps using it and tap the mic again.';
   return 'Could not open the microphone. '+(e.message||String(e));
 }
+// Request directly from a tap, even if a browser reports "denied" before
+// the first prompt. Release the test stream immediately, without recording.
+$('check-mic').onclick=async()=>{
+  const state=$('mic-state');
+  clearError();
+  if(!navigator.mediaDevices?.getUserMedia){
+    state.textContent='Microphone unavailable. Open Relay in your browser over HTTPS.';return;
+  }
+  ui.mic.disabled=true;lockControls(true);
+  state.textContent='Waiting for microphone permission…';
+  try{
+    const test=await navigator.mediaDevices.getUserMedia({audio:true,video:false});
+    test.getTracks().forEach(track=>track.stop());
+    state.textContent='Access confirmed. Microphone released.';
+  }catch(e){state.textContent=microphoneError(e)}
+  finally{lockControls(false);ui.mic.disabled=false}
+};
 async function start(){
   if(recording||loading||draining||cleaning||ui.mic.disabled)return;
   clearError();
@@ -529,7 +592,26 @@ document.addEventListener('visibilitychange',requestWave);
 ui.swap.onclick=()=>setLang('source',target);
 for(const id of ['asr-model','asr-dtype','mt-dtype','mt-model','backend','model-host','voice-mode'])$(id).addEventListener('change',()=>{clearError();$('model-note').textContent='';updateLabels();updateVoice();invalidateIfChanged()});
 ui.expr.oninput=()=>$('expression-value').textContent=ui.expr.value+'%';
-ui.prepare.onclick=loadModels;
+ui.prepare.onclick=async()=>{
+  if(!activeFiles().size){await loadModels();return}
+  // A user-opened pack is temporary until the user explicitly saves it.
+  loading=true;lockControls(true);ui.mic.disabled=true;
+  storageWarning=false;
+  try{
+    await requestPersistence();
+    for(const [name,url] of currentWeights()){
+      const blob=session.get(url);
+      if(!blob)continue;
+      const store=modelStore(name);
+      if(!await store.has(url))await store.put(url,new Response(blob));
+      if(await store.has(url))session.delete(url);
+    }
+    if(activeFiles().size){
+      storageWarning=true;storageLine.textContent='Some files could not be saved. Keep a copy of the model pack.';
+    }else $('pack-note').textContent='Opened weights saved on this device.';
+  }finally{loading=false;lockControls(false);ui.mic.disabled=false;updateBudget()}
+  if(!storageWarning&&!ready)await loadModels();
+};
 $('test-translation').onclick=async()=>{
   const text=$('test-text').value.trim();if(!text){$('test-result').textContent='Enter a sentence first.';return}
   if(recording||draining||loading)return;
@@ -548,7 +630,7 @@ $('test-translation').onclick=async()=>{
 ui.mic.onclick=()=>{if(recording)stopCapture(true);else if(draining)abort();else start()};
 $('clear').onclick=clearText;
 $('export').onclick=()=>{
-  const data={version:'0.1.0',exportedAt:new Date().toISOString(),metrics:benchmark,note:'No audio or transcript is included. First-output latency measured from phrase start; device playback scheduling estimate for PCM.'};
+  const data={version:__RELAY_BUILD__,exportedAt:new Date().toISOString(),metrics:benchmark,note:'No audio or transcript is included. First-output latency measured from phrase start; device playback scheduling estimate for PCM.'};
   const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='relay-benchmark.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
 };
 (async()=>{try{const adapter=await navigator.gpu?.requestAdapter();$('gpu-note').textContent=adapter?'WebGPU available · Pocket TTS uses WASM':'WASM available · WebGPU unavailable'}catch{$('gpu-note').textContent='WASM available'}})();

@@ -29,6 +29,9 @@ To strictly self-host weights as well:
 The mirror helper supports `--marian-only` and `--no-pocket` to save disk space. Keep model licenses and attribution with mirrored weights.
 
 ## Controls
+- The lower-left build label shows the package version and GitHub Actions run number. Tap it three times within 1.5 seconds to toggle developer diagnostics in Settings. The choice stays on this device.
+- In the home-screen app, use **Settings → Check access** to test microphone permission without loading models. Relay releases the test stream immediately.
+- Use **Save on device** in Settings while online to prepare the current selection. The button changes with setup progress. **Request persistent storage** appears if storage protection is available but has not been granted. Browsers can refuse. Clearing site data removes saved files. Open and save a previously exported pack in the installed app if it uses separate storage. Verify the selected files in **Model files on this device** before going offline.
 - Swipe/scroll either language wheel, or click a flag; use arrows on a focused wheel. Equal selections swap automatically.
 - The swap symbol reverses the languages.
 - Choose Whisper precision, translation model and precision, output voice and back end.

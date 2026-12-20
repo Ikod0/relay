@@ -2,9 +2,14 @@
 const CACHE='relay-shell-v1';
 self.addEventListener('install',e=>e.waitUntil((async()=>{
   const c=await caches.open(CACHE);
-  await c.addAll(['./','./manifest.webmanifest','./icon.png','./capture.worklet.js','./vendor/inference-worker.js','./vendor/model-store.js','./vendor/sentencepiece.js']);
-  const list=await fetch('./precache.json').then(r=>r.json()).catch(()=>[]);
-  await c.addAll(list);
+  const list=await fetch('./precache.json',{cache:'reload'}).then(r=>r.json());
+  const shell=['./','./manifest.webmanifest','./icon.png','./capture.worklet.js',
+    './vendor/inference-worker.js?v=4','./vendor/model-store.js?v=4','./vendor/sentencepiece.js?v=3'];
+  const runtime=['./runtime/asr/ort-wasm-simd-threaded.jsep.mjs?v=3.8.1',
+    './runtime/asr/ort-wasm-simd-threaded.jsep.wasm?v=3.8.1','./runtime/pocket/ort.min.mjs',
+    './runtime/pocket/ort-wasm-simd-threaded.mjs','./runtime/pocket/ort-wasm-simd-threaded.wasm'];
+  for(const file of runtime)if(!await c.match(file))await c.add(file);
+  await c.addAll([...shell,...list].map(path=>new Request(new URL(path,self.registration.scope),{cache:'reload'})));
   await self.skipWaiting();
 })()));
 self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
